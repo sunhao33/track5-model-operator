@@ -1,0 +1,16 @@
+============================================================
+PINN Training: Adam (sin) + L-BFGS fine-tune
+============================================================
+
+--- Phase 1: Adam (sin, lr=1e-3, 3000 epochs) ---
+Phase 1 done in 4363s, L2 = 5.4167e-03
+Adam model and plots saved.
+
+--- Phase 2: L-BFGS (max 150 iter) ---
+Phase 2 done in 5637s, L2 = 1.5962e-03
+
+Total time: 10743s
+Final Relative L2 Error: 0.001596
+[PASS] Error = 0.160% <= 1% requirement met!
+
+Final model, plots, and log saved.

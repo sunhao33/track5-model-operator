@@ -1,0 +1,106 @@
+"""
+Visualization for PINN heat conduction results.
+
+Generates:
+  1. Predicted vs exact temperature field (contourf)
+  2. Error distribution
+  3. Training loss curves
+  4. Temperature profiles at y-slices
+"""
+
+import torch
+import numpy as np
+import math
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from train import analytical_solution
+
+
+def plot_results(model, history, save_dir: str = '.'):
+    """Generate all visualization plots."""
+    model.eval()
+
+    # ---- 1. Temperature field comparison ----
+    n_grid = 200
+    x = torch.linspace(0, 1, n_grid)
+    y = torch.linspace(0, 1, n_grid)
+    X, Y = torch.meshgrid(x, y, indexing='ij')
+    x_flat = X.reshape(-1)
+    y_flat = Y.reshape(-1)
+
+    with torch.no_grad():
+        T_pred = model(x_flat, y_flat).reshape(n_grid, n_grid).numpy()
+    T_exact = analytical_solution(x_flat, y_flat).reshape(n_grid, n_grid).numpy()
+    T_error = np.abs(T_pred - T_exact)
+
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+
+    # Predicted
+    im0 = axes[0].contourf(X.numpy(), Y.numpy(), T_pred, levels=50, cmap='hot')
+    axes[0].set_title('PINN Prediction T(x,y)')
+    axes[0].set_xlabel('x'); axes[0].set_ylabel('y')
+    plt.colorbar(im0, ax=axes[0], label='T')
+
+    # Exact
+    im1 = axes[1].contourf(X.numpy(), Y.numpy(), T_exact, levels=50, cmap='hot')
+    axes[1].set_title('Analytical Solution T(x,y)')
+    axes[1].set_xlabel('x'); axes[1].set_ylabel('y')
+    plt.colorbar(im1, ax=axes[1], label='T')
+
+    # Error
+    im2 = axes[2].contourf(X.numpy(), Y.numpy(), T_error, levels=50, cmap='Reds')
+    axes[2].set_title('Absolute Error |T_pred - T_exact|')
+    axes[2].set_xlabel('x'); axes[2].set_ylabel('y')
+    plt.colorbar(im2, ax=axes[2])
+
+    plt.tight_layout()
+    plt.savefig(f'{save_dir}/temperature_field.png', dpi=150, bbox_inches='tight')
+    plt.close()
+    print(f"  Saved: {save_dir}/temperature_field.png")
+
+    # ---- 2. Temperature profiles ----
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    y_slices = [0.25, 0.5, 0.75]
+
+    for idx, y_val in enumerate(y_slices):
+        x_line = torch.linspace(0, 1, 200)
+        y_line = y_val * torch.ones_like(x_line)
+        with torch.no_grad():
+            T_line_pred = model(x_line, y_line).squeeze().numpy()
+        T_line_exact = analytical_solution(x_line, y_line).squeeze().numpy()
+
+        axes[idx].plot(x_line.numpy(), T_line_pred, 'r-', label='PINN', linewidth=2)
+        axes[idx].plot(x_line.numpy(), T_line_exact, 'b--', label='Exact', linewidth=2)
+        axes[idx].set_title(f'Temperature at y = {y_val}')
+        axes[idx].set_xlabel('x'); axes[idx].set_ylabel('T')
+        axes[idx].legend()
+        axes[idx].grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    plt.savefig(f'{save_dir}/temperature_profiles.png', dpi=150, bbox_inches='tight')
+    plt.close()
+    print(f"  Saved: {save_dir}/temperature_profiles.png")
+
+    # ---- 3. Training curves ----
+    if history and history['epoch']:
+        fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+        axes[0].semilogy(history['epoch'], history['loss'], 'k-', label='Total Loss')
+        axes[0].semilogy(history['epoch'], history['pde_loss'], 'r--', label='PDE Loss')
+        axes[0].semilogy(history['epoch'], history['bc_loss'], 'b--', label='BC Loss')
+        axes[0].set_xlabel('Epoch'); axes[0].set_ylabel('Loss')
+        axes[0].set_title('Training Loss')
+        axes[0].legend(); axes[0].grid(True, alpha=0.3)
+
+        axes[1].semilogy(history['epoch'], history['l2_error'], 'g-', linewidth=2)
+        axes[1].set_xlabel('Epoch'); axes[1].set_ylabel('Relative L2 Error')
+        axes[1].set_title('Relative L2 Error')
+        axes[1].grid(True, alpha=0.3)
+        axes[1].axhline(y=0.01, color='r', linestyle='--', label='1% threshold')
+        axes[1].legend()
+
+        plt.tight_layout()
+        plt.savefig(f'{save_dir}/training_curves.png', dpi=150, bbox_inches='tight')
+        plt.close()
+        print(f"  Saved: {save_dir}/training_curves.png")
