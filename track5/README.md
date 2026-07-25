@@ -129,7 +129,7 @@ python compat.py
 | 指标 | 目标 | 实际 |
 |------|------|------|
 | SpectralConv2d 相对误差 | <= 1e-4 | 0.0 |
-| PINN 相对 L2 误差 | <= 1% | 0.901% |
+| PINN 相对 L2 误差 | <= 1% | 0.160% |
 | Agent 交互日志 | >= 5 段, >= 3 场景 | 6 段, 6 场景 |
 | BIREN 显存 (SpectralConv2d) | 2-8 GB | ~80 MB |
 | BIREN 显存 (PINN) | < 2 GB | ~50 MB |

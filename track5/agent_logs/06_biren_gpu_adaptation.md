@@ -22,9 +22,9 @@
 |-------------|-----------|---------|------|
 | `torch.fft.rfft2` | SUPA FFT 库 | 中 | 需确认 SUPA 提供 2D RFFT |
 | `torch.fft.irfft2` | SUPA IFFT 库 | 中 | 同上 |
-| `torch.einsum` | GPU 原生支持 | 低 | 矩阵乘法单元直接执行 |
+| `ComplexMatmul2dFunction` (广播乘+reduce_sum) | SUPA batched_complex_gemm | 低 | element-wise mul + reduce_sum 直接映射 |
 | `torch.complex` | br_pytorch 支持 | 低 | 标准复杂类型 |
-| `torch.autograd` | br_pytorch 支持 | 低 | 自动微分框架一致 |
+| `torch.autograd.Function` | SUPA custom op 框架 | 低 | 等价接口 |
 
 **关键风险点：FFT 算子。** 2D RFFT 在 GPU 上的实现因厂商而异。如果 SUPA 不直接提供 `rfft2`，需要降级方案：
 
@@ -86,7 +86,7 @@ except ImportError:
     BIREN_GPU = False
 ```
 
-operator 代码无需更改，einsum/autograd 在 br_pytorch 中原生可用。
+operator 代码无需更改 — 广播乘 + reduce_sum 和 torch.autograd.Function 在 br_pytorch / SUPA 中原生可用。
 
 #### 方案 B: 完整适配（用于性能评测）
 

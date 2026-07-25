@@ -6,61 +6,60 @@
 
 ---
 
-## Interaction
+## Interaction 1: 3D einsum 下标冲突
 
 **User:**
-SpectralConv3d 的 forward 调用时报错：`RuntimeError: einsum(): output subscript o appears more than once in the output`。帮我修复这个 bug。
+SpectralConv3d 的 forward 调用时报错：`RuntimeError: einsum(): output subscript o appears more than once in the output`。
 
 **Agent (Claude Code):**
-定位到 `_complex_matmul_3d` 方法中的 einsum 字符串有问题。
+定位到 einsum 下标字母冲突。将 M3 维度用独立字母 `p` 表示：
+```python
+# Before (buggy): 'bimno,ionmo->bonmo'
+# After (fixed):  'bimnp,ionmp->bonmp'
+```
+
+---
+
+## Interaction 2: torch.autograd.Function 广播维度对齐
+
+**User:**
+重写为 torch.autograd.Function 后，测试报错：
+`RuntimeError: The size of tensor a (3) must match the size of tensor b (8) at non-singleton dimension 2`
+
+**Agent (Claude Code):**
+定位到 `ComplexMatmul2dFunction.forward` 中广播维度未对齐。
 
 ### Bug 分析
 
-原始代码：
 ```python
-out_real = torch.einsum('bimno,ionmo->bonmo', x_real, w_real)
+# Buggy code:
+ac = (xr.unsqueeze(1) * wr.unsqueeze(0)).sum(dim=2)
 ```
 
-张量维度分析：
-- `x_real`: (B, C_in, M1, M2, M3) → `bimno` (5个字母)
-- `w_real`: (C_in, C_out, M1, M2, M3) → `ionmo` (5个字母)
-- 输出: `bonmo` → **字母 `o` 出现了两次！**
+维度追踪（B=2, C_in=3, C_out=8, M1=8, M2=8）：
+- `xr.unsqueeze(1)`: (2, 1, 3, 8, 8) — C_in 在 dim 2
+- `wr.unsqueeze(0)`: (1, 3, 8, 8, 8) — C_in 在 dim 1
 
-`o` 在输入中同时表示 `out_channels`（权重维度1）和 `M3`（权重维度4），导致输出 pattern 中 `o` 出现两次冲突。
+广播时 dim 2 的 3(C_in) ≠ 8(C_out)，维度冲突。
 
 ### Fix
 
-将 M3 维度用独立字母 `p` 表示：
 ```python
-# Before (buggy):
-torch.einsum('bimno,ionmo->bonmo', x_real, w_real)
-
-# After (fixed):
-torch.einsum('bimnp,ionmp->bonmp', x_real, w_real)
+# Fixed: wr 需要 permute 使 C_in 对齐到 dim 2
+wr_t = wr.permute(1, 0, 2, 3).unsqueeze(0)   # (1, C_out, C_in, M1, M2)
+ac = (xr.unsqueeze(1) * wr_t).sum(dim=2)      # contract over C_in
 ```
 
-完整修复：
-```python
-def _complex_matmul_3d(self, x_ft, w_real, w_imag):
-    x_real, x_imag = x_ft.real, x_ft.imag
-    out_real = torch.einsum('bimnp,ionmp->bonmp', x_real, w_real) - \
-               torch.einsum('bimnp,ionmp->bonmp', x_imag, w_imag)
-    out_imag = torch.einsum('bimnp,ionmp->bonmp', x_real, w_imag) + \
-               torch.einsum('bimnp,ionmp->bonmp', x_imag, w_real)
-    return torch.complex(out_real, out_imag)
-```
-
-### 根因
-
-从 2D 复制到 3D 时，einsum 下标从 4 维增加到 5 维，但没有为新增的第 5 维（M3）引入新字母。2D 版本用 `bimn,ionm->bonm`（没问题），3D 偷懒复用 `o` 就炸了。
+同步修复 2D 和 3D 版本的 forward 和 backward 中所有 4 处维度对齐。
 
 ### 教训
 
-- einsum 下标超过 4 个维度时，应该用更具描述性的命名（如 `d` 代表 depth）
-- 从低维代码复制时，必须逐字母检查新维度的下标是否唯一
+- `unsqueeze` + broadcast 替代 einsum 时，必须显式 permute 确保收缩维度在同一位置
+- 使用小尺寸张量 (M=1,2,4) 递增测试定位广播错误
+- 显式 trace 每个 unsqueeze/permute 后的维度布局
 
 ---
 
 ## Outcome
 
-修复后 3D 版本测试通过，输入 (1,2,16,16,16) → 输出 (1,4,16,16,16) 形状正确。
+所有修复后：5 项测试通过，相对误差 0.0，梯度与参考实现完全一致 (max diff = 0.0)。
