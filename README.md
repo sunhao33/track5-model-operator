@@ -198,7 +198,7 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 
 ## 📝 Agent Collaboration
 
-本项目全程使用 Claude Code (Opus 4.7) 辅助开发，6 段交互日志覆盖全部 6 种规定场景：
+本项目使用 Claude Code (Opus 4.7) 辅助开发，6 段交互日志覆盖全部 6 种规定场景：
 
 | # | Scenario | Highlights |
 |---|----------|------------|
@@ -216,3 +216,4 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 ## 📄 License
 
 This project is submitted for the AI4S Competition (书生国智科探挑战赛). All rights reserved.
+··
