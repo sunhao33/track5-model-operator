@@ -30,7 +30,7 @@ repo: https://github.com/sunhao33/track5-model-operator
 |--------|------|------|------|----------|
 | 正确性 | 35% | 相对误差 ≤ 1e-4 | **0.0** (与 einsum 参考完全一致) | 满分 |
 | 性能 | 25% | 256×256 benchmark | 前向 9.41ms / 反向 7.43ms (CPU) | — |
-| 代码质量 | 10% | SUPA/torch.extension | `torch.autograd.Function` + SUPA 原语映射 | — |
+| 代码质量 | 10% | SUPA/torch.extension | `torch.autograd.Function` + `torch.extension` (C++/ATen) 双重实现 | — |
 | Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 6 段日志, 6 种场景 | 满分 |
 | 扩展能力 | 15% | 2D + 3D 支持 | `SpectralConv2d` + `SpectralConv3d` | 满分 |
 
@@ -52,7 +52,7 @@ Input (B, C_in, H, W)
 Output (B, C_out, H, W)
 ```
 
-**核心 kernel 设计：** `ComplexMatmul2dFunction(torch.autograd.Function)` 提供显式 forward/backward。广播乘 + reduce_sum 模式直接映射 SUPA 的 `elementwise_mul`、`reduce_sum`、`fused_madd` 三个原语。
+**核心 kernel 设计：** 提供双重实现 — (1) `ComplexMatmul2dFunction(torch.autograd.Function)` Python 版本，显式 forward/backward；(2) `cpp/complex_matmul.cpp` C++/ATen torch.extension 版本，含完整 `torch::autograd::Function`。广播乘 + reduce_sum 模式直接映射 SUPA 的 `elementwise_mul`、`reduce_sum`、`fused_madd` 三个原语。C++ 与 Python 前向/反向/梯度输出完全一致 (max diff = 0.0)。
 
 ### 测试结果 (5/5 PASS)
 
@@ -71,6 +71,17 @@ Output (B, C_out, H, W)
 | 64×64 | 1.61 ms | 2.37 ms | 3 MB |
 | 128×128 | 2.91 ms | 2.95 ms | 12 MB |
 | 256×256 | 9.41 ms | 7.43 ms | 48 MB |
+
+### C++ Extension 验证
+
+```bash
+cd track5/spectral_conv2d/cpp
+python setup.py install            # 编译 C++ kernel
+cd ..
+python test_cpp_extension.py       # 5 项对比验证
+```
+
+C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足竞赛 `torch.extension` 要求。
 
 ---
 
@@ -177,7 +188,12 @@ track5/
 │
 ├── spectral_conv2d/                 # [必选题]
 │   ├── spectral_conv2d.py           #   SpectralConv2d/3d + ComplexMatmul2d/3dFunction
-│   └── test_spectral.py             #   5 项测试 (形状/精度/梯度/3D/性能)
+│   ├── test_spectral.py             #   5 项测试 (形状/精度/梯度/3D/性能)
+│   ├── test_cpp_extension.py        #   C++ extension 验证
+│   └── cpp/                         #   torch.extension (C++/ATen)
+│       ├── complex_matmul.cpp       #     C++ 核心 kernel
+│       ├── setup.py                 #     编译脚本
+│       └── complex_matmul_wrapper.py #     Python wrapper + fallback
 │
 ├── pinn/                            # [进阶题A]
 │   ├── model.py                     #   PINN + LaplacianKernel

@@ -1,14 +1,15 @@
 ---
 name: track5-model-operator-dev
 description: >
-  FNO SpectralConv2d 算子开发 + PINN 热传导求解器。
-  核心 kernel 使用 torch.autograd.Function 实现复数频域矩阵乘，
-  广播乘+reduce_sum 模式可直接映射 SUPA element-wise mul / reduce_sum / fused_madd 原语。
-  含 BIREN GPU 适配层（环境检测 + FFT fallback + 显存预算）、
-  6 段 Agent 交互日志覆盖全开发流程。
+  面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
+  必选题：2D/3D 频域截断 + torch.autograd.Function + torch.extension (C++/ATen)
+  复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum/fused_madd，
+  相对误差 0.0。进阶题A：SIREN 风格 MLP + LaplacianKernel + Adam/L-BFGS 两阶段训练，
+  相对 L2 误差 0.160%。含 BIREN 适配层（环境检测、FFT fallback、显存预算）
+  与 6 段 Agent 开发日志。
 version: 1.0.0
 author: sunhao33
-tags: [算子开发, PINN, FNO, PDE, BIREN GPU, torch.autograd.Function, SUPA]
+tags: [算子开发, PINN, FNO, PDE, BIREN GPU, torch.autograd.Function, torch.extension, SUPA, C++]
 discipline: 人工智能 / 计算物理
 competition: 书生国智科探挑战赛 · 赛道五 · 壁仞飞翔杯·模型与算子
 tool: Claude Code (Claude Opus 4.7)
@@ -79,20 +80,38 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | `(ac - bd), (ad + bc)` | `supa.fused_madd` | 融合乘加 |
 | `torch.autograd.grad` ×2 | `supa.autograd.batched_hessian` | PINN Laplacian |
 
-详见 `biren/compat.py` 中 `SupaComplexMatmul` 和 `SupaLaplacianKernel` 类的完整实现。
+详见 `track5/biren/compat.py` 中 `SupaComplexMatmul` 和 `SupaLaplacianKernel` 类的完整实现。
+
+## torch.extension (C++)
+
+核心复数矩阵乘同时提供 **C++ torch.extension** 实现（`spectral_conv2d/cpp/complex_matmul.cpp`）：
+
+| 组件 | 实现 |
+|------|------|
+| C++ 源文件 | `complex_matmul.cpp` — ATen 原生算子, 含完整 forward/backward |
+| 编译 | `setup.py` (torch.utils.cpp_extension.BuildExtension) 或 `load_inline` |
+| Python 包装 | `complex_matmul_wrapper.py` — 自动 fallback 到纯 Python 版本 |
+| 验证 | `test_cpp_extension.py` — 5 项测试 (可用性/前向/反向/3D/性能) |
+
+```bash
+cd track5/spectral_conv2d/cpp
+python setup.py install    # 编译安装
+cd ..
+python test_cpp_extension.py  # 验证 C++ vs Python 一致性
+```
 
 ## 工作流
 
 ### 1. 安装依赖
 
 ```bash
-pip install -r requirements.txt
+pip install -r track5/requirements.txt
 ```
 
 ### 2. SpectralConv2d 正确性验证（5 项测试）
 
 ```bash
-cd spectral_conv2d
+cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
@@ -101,7 +120,7 @@ python test_spectral.py
 ### 3. PINN 训练 + 可视化
 
 ```bash
-cd pinn
+cd track5/pinn
 python run_pinn.py
 ```
 
@@ -110,7 +129,7 @@ python run_pinn.py
 ### 4. BIREN GPU 兼容性检查
 
 ```bash
-cd biren
+cd track5/biren
 python compat.py
 ```
 
@@ -119,7 +138,7 @@ python compat.py
 ### 5. PINN 前向推理（使用预训练权重）
 
 ```bash
-cd pinn
+cd track5/pinn
 python -c "
 import torch; from model import PINN
 model = PINN(5, 128, 'sin')
@@ -152,7 +171,12 @@ print(f'Inference OK: {T.shape}')
 track5/
 ├── spectral_conv2d/          # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py    #   autograd.Function + 2D/3D
-│   └── test_spectral.py      #   5项测试
+│   ├── test_spectral.py      #   5项测试 (形状/精度/梯度/3D/性能)
+│   ├── test_cpp_extension.py #   C++ extension 验证 (5项)
+│   └── cpp/                  #   torch.extension (C++/ATen)
+│       ├── complex_matmul.cpp    #   C++ kernel (forward + backward)
+│       ├── setup.py              #   编译脚本
+│       └── complex_matmul_wrapper.py  #   Python wrapper + fallback
 ├── pinn/                     # [进阶题A] PINN 热传导
 │   ├── model.py              #   MLP + LaplacianKernel
 │   ├── train.py              #   Adam + L-BFGS + 解析解

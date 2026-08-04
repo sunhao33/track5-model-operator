@@ -95,6 +95,23 @@ $$W \sim \mathcal{N}\left(0, \frac{1}{C_{in} \cdot C_{out}}\right)$$
 
 SpectralConv3d 遵循相同的计算逻辑，将 RFFT2/IFFT2 替换为 RFFTN/IFFTN，复数矩阵乘扩展到 5 维张量。
 
+### 2.6 torch.extension (C++/ATen)
+
+除了 Python `torch.autograd.Function` 实现外，同时提供 C++ `torch.extension` 版本：
+
+- **源文件:** `cpp/complex_matmul.cpp` — 使用 ATen 原生张量操作，包含完整 forward/backward 和 `torch::autograd::Function` 包装
+- **独立函数:** `complex_matmul_2d_forward`, `backward_x`, `backward_w` 用于分步验证
+- **编译:** `setup.py` (BuildExtension) 或 `torch.utils.cpp_extension.load_inline` 即时编译
+- **Python 包装:** `complex_matmul_wrapper.py` — C++ 不可用时自动 fallback 到纯 Python 版本
+- **验证:** `test_cpp_extension.py` — C++ 与 Python 前向/反向/梯度输出完全一致 (max diff = 0.0)
+
+```cpp
+// 核心 broadcast mul + reduce_sum (C++/ATen):
+auto wr_t = w_real.permute({1, 0, 2, 3}).unsqueeze(0);
+auto ac = (x_real.unsqueeze(1) * wr_t).sum(2);   // → SUPA elementwise_mul + reduce_sum
+auto out_real = ac - bd;                            // → SUPA fused_madd
+```
+
 ---
 
 ## 3. 正确性验证
@@ -143,7 +160,7 @@ SpectralConv3d 遵循相同的计算逻辑，将 RFFT2/IFFT2 替换为 RFFTN/IFF
 |--------|------|----------|
 | 正确性 | 35% | 相对误差 0.0，满分 |
 | 性能 | 25% | 256×256 前向 9.41ms (CPU)，广播乘接近 SUPA 原语 |
-| 代码质量 | 10% | torch.autograd.Function，显式 forward/backward，无高维包装 |
+| 代码质量 | 10% | torch.autograd.Function + torch.extension (C++/ATen)，双重实现 |
 | Agent 开发 | 15% | 6 段交互日志，6 种场景 |
 | 扩展能力 | 15% | 2D + 3D 版本，支持自定义 modes，完整 SUPA 映射文档 |
 
@@ -174,6 +191,11 @@ SpectralConv3d 遵循相同的计算逻辑，将 RFFT2/IFFT2 替换为 RFFTN/IFF
 
 ```
 track5/spectral_conv2d/
-  spectral_conv2d.py    # 核心算子 (SpectralConv2d + SpectralConv3d)
-  test_spectral.py      # 正确性 + 性能测试
+  spectral_conv2d.py        # 核心算子 (SpectralConv2d + SpectralConv3d)
+  test_spectral.py          # 正确性 + 性能测试
+  test_cpp_extension.py     # C++ extension 验证
+  cpp/
+    complex_matmul.cpp      # C++/ATen 核心 kernel
+    setup.py                # 编译脚本
+    complex_matmul_wrapper.py # Python 包装 + fallback
 ```
