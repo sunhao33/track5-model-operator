@@ -13,7 +13,7 @@ tags: [算子开发, PINN, FNO, PDE, BIREN GPU, torch.autograd.Function, torch.e
 discipline: 人工智能 / 计算物理
 competition: 书生国智科探挑战赛 · 赛道五 · 壁仞飞翔杯·模型与算子
 tool: Claude Code (Claude Opus 4.7)
-date: 2026-07
+date: 2026-08
 ---
 
 # track5-model-operator-dev
@@ -44,7 +44,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 ## 功能描述
 
-本 Skill 封装了赛道五开发过程中使用的 AI Agent 辅助开发能力，涵盖算子设计、模型搭建、调试优化、性能分析和可视化全流程。
+本 Skill 为赛道五完整交付物：必选题 SpectralConv2d/3d 频域卷积算子（torch.autograd.Function + torch.extension C++/ATen 双重实现）与进阶题A PINN 热传导求解器（SIREN MLP + Adam/L-BFGS 两阶段训练），含 BIREN GPU 适配层（Biren106M 实机验证通过）及 6 段 Agent 开发日志。
 
 ### 核心指标
 
@@ -126,7 +126,7 @@ cd track5/pinn
 python run_pinn.py
 ```
 
-产出：`pinn_model.pt` + 3 张可视化图（温度场 / 剖面 / 训练曲线），L2 ≤ 0.2%。
+产出：`pinn_model.pt` + 3 张可视化图（温度场 / 剖面 / 概览卡片），L2 ≤ 0.2%。
 
 ### 4. BIREN GPU 兼容性检查
 
@@ -182,12 +182,16 @@ track5/
 ├── pinn/                     # [进阶题A] PINN 热传导
 │   ├── model.py              #   MLP + LaplacianKernel
 │   ├── train.py              #   Adam + L-BFGS + 解析解
-│   ├── visualize.py          #   3 张可视化图
+│   ├── visualize.py          #   可视化生成
 │   ├── run_pinn.py           #   一键训练入口
-│   └── pinn_model.pt         #   预训练权重 (L2=0.160%)
+│   ├── pinn_model.pt         #   预训练权重 (L2=0.160%)
+│   ├── temperature_field.png #   温度场对比图
+│   ├── temperature_profiles.png  #   截面剖面图
+│   └── summary_card.png      #   训练概览卡片
 ├── biren/                    # BIREN GPU 适配层
 │   ├── compat.py             #   环境检测 + FFT fallback + SUPA kernel 映射
 │   └── adaptation_guide.md   #   完整适配指南
+├── biren_test_results.md     # BIREN 实机测试结果
 ├── agent_logs/               # 6 段 Agent 交互日志
 └── reports/                  # 技术报告
 ```
