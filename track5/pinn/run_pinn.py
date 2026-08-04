@@ -1,6 +1,7 @@
 """
 Train PINN for 2D steady-state heat conduction and generate results.
 
+Two-phase training: Adam (sin) + L-BFGS fine-tune.
 Usage: python run_pinn.py
 """
 
@@ -10,7 +11,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from model import PINN
-from train import train_pinn, relative_l2_error
+from train import train_pinn, finetune_lbfgs, relative_l2_error
 from visualize import plot_results
 
 
@@ -19,61 +20,64 @@ def main():
     print("PINN: 2D Steady-State Heat Conduction (Laplace Equation)")
     print("=" * 60)
 
-    # Two-phase training
-    # Phase 1: Adam with moderate LR
-    print("\n--- Phase 1: Adam (lr=2e-3, 3000 epochs) ---")
+    t_start = time.time()
+
+    # Phase 1: Adam with sin activation
+    print("\n--- Phase 1: Adam (sin, lr=1e-3, 3000 epochs) ---")
     t0 = time.time()
-    model, history1 = train_pinn(
-        hidden_layers=6,
+    model, h1 = train_pinn(
+        hidden_layers=5,
         neurons=128,
-        activation='tanh',
-        n_interior=8000,
+        activation='sin',
+        n_interior=5000,
         n_boundary=100,
         epochs=3000,
-        lr=2e-3,
+        lr=1e-3,
         w_pde=1.0,
         w_bc=10.0,
         lr_schedule=True,
-        log_every=500,
+        log_every=300,
     )
-    print(f"  Phase 1 time: {time.time() - t0:.1f}s")
+    t1 = time.time() - t0
+    adam_l2 = h1['l2_error'][-1]
+    print(f"  Phase 1 done in {t1:.0f}s,  L2 = {adam_l2:.4e}")
 
-    # Phase 2: Fine-tune with lower LR
-    print("\n--- Phase 2: Fine-tune (lr=5e-4, 2000 epochs) ---")
+    # Phase 2: L-BFGS fine-tune
+    print("\n--- Phase 2: L-BFGS (max 150 iter) ---")
     t0 = time.time()
-    model, history2 = train_pinn(
-        model=model,
-        hidden_layers=6,
-        neurons=128,
-        activation='tanh',
-        n_interior=12000,
-        n_boundary=100,
-        epochs=2000,
-        lr=5e-4,
-        w_pde=1.0,
-        w_bc=20.0,
-        lr_schedule=True,
-        log_every=500,
-    )
-    print(f"  Phase 2 time: {time.time() - t0:.1f}s")
+    try:
+        model, h2 = finetune_lbfgs(
+            model,
+            n_interior=10000,
+            n_boundary=100,
+            w_pde=1.0,
+            w_bc=10.0,
+            max_iter=150,
+            log_every=25,
+        )
+        t2 = time.time() - t0
+        lbfgs_l2 = h2['l2_error'][-1]
+        print(f"  Phase 2 done in {t2:.0f}s,  L2 = {lbfgs_l2:.4e}")
 
-    # Merge histories
-    history = {
-        'epoch': history1['epoch'] + [e + 3000 for e in history2['epoch']],
-        'loss': history1['loss'] + history2['loss'],
-        'pde_loss': history1['pde_loss'] + history2['pde_loss'],
-        'bc_loss': history1['bc_loss'] + history2['bc_loss'],
-        'l2_error': history1['l2_error'] + history2['l2_error'],
-    }
+        history = {
+            'epoch': h1['epoch'] + [e + 3000 for e in h2['epoch']],
+            'loss': h1['loss'] + h2['loss'],
+            'pde_loss': h1['pde_loss'] + h2['pde_loss'],
+            'bc_loss': h1['bc_loss'] + h2['bc_loss'],
+            'l2_error': h1['l2_error'] + h2['l2_error'],
+        }
+    except Exception as e:
+        print(f"  L-BFGS failed: {e}, using Adam-only results.")
+        history = h1
 
-    # Final evaluation
+    total_time = time.time() - t_start
     final_l2 = relative_l2_error(model)
-    print(f"\nFinal Relative L2 Error: {final_l2:.6f}")
-    target = 0.01
-    if final_l2 <= target:
-        print(f"[PASS] Error <= {target*100:.0f}% requirement met!")
+    print(f"\nTotal time: {total_time:.0f}s")
+    print(f"Final Relative L2 Error: {final_l2:.6f}")
+    if final_l2 <= 0.01:
+        print(f"[PASS] Error = {final_l2*100:.3f}% <= 1% requirement met!")
     else:
-        print(f"[WARN] Error > {target*100:.0f}%, may need more training")
+        print(f"[WARN] Error = {final_l2*100:.3f}% > 1%")
 
     # Generate plots
     save_dir = os.path.dirname(os.path.abspath(__file__))
@@ -84,7 +88,7 @@ def main():
     import torch
     model_path = os.path.join(save_dir, 'pinn_model.pt')
     torch.save(model.state_dict(), model_path)
-    print(f"\nModel saved: {model_path}")
+    print(f"Model saved: {model_path}")
 
     return model, history, final_l2
 

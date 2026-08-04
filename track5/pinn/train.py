@@ -75,7 +75,7 @@ def relative_l2_error(model, n_test: int = 20000):
 def train_pinn(
     hidden_layers: int = 6,
     neurons: int = 128,
-    activation: str = 'tanh',
+    activation: str = 'sin',
     n_interior: int = 10000,
     n_boundary: int = 100,
     epochs: int = 15000,

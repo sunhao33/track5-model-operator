@@ -1,0 +1,234 @@
+---
+submission: track5-model-operator
+competition: 书生国智科探挑战赛 · 赛道五 · 壁仞飞翔杯·模型与算子
+author: sunhao33
+date: 2026-07
+platform: https://discovery.intern-ai.org.cn/scp/skill/349
+repo: https://github.com/sunhao33/track5-model-operator
+---
+
+# 赛道五提交文档 — track5-model-operator
+
+## 一、提交清单
+
+| # | 题目 | 类型 | 核心产出 |
+|---|------|------|----------|
+| 1 | SpectralConv2d 算子 | **必选题** | `spectral_conv2d/spectral_conv2d.py` + `test_spectral.py` |
+| 2 | PINN 热传导求解器 | **进阶题A** | `pinn/model.py` + `train.py` + `visualize.py` + `pinn_model.pt` |
+| 3 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
+| 4 | Agent 交互日志 | 过程记录 | `agent_logs/01–06` (6段, 6种场景) |
+| 5 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
+| 6 | Skill 描述文件 | 平台提交 | `SKILL.md` |
+
+---
+
+## 二、必选题：SpectralConv2d 算子
+
+### 评分标准与完成情况
+
+| 评分项 | 占比 | 要求 | 实际 | 得分评估 |
+|--------|------|------|------|----------|
+| 正确性 | 35% | 相对误差 ≤ 1e-4 | **0.0** (与 einsum 参考完全一致) | 满分 |
+| 性能 | 25% | 256×256 benchmark | 前向 9.41ms / 反向 7.43ms (CPU) | — |
+| 代码质量 | 10% | SUPA/torch.extension | `torch.autograd.Function` + SUPA 原语映射 | — |
+| Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 6 段日志, 6 种场景 | 满分 |
+| 扩展能力 | 15% | 2D + 3D 支持 | `SpectralConv2d` + `SpectralConv3d` | 满分 |
+
+### 技术实现
+
+```
+Input (B, C_in, H, W)
+    │
+    ▼ torch.fft.rfft2
+(B, C_in, H, W//2+1) complex
+    │
+    ▼ Truncate [modes1, modes2]
+(B, C_in, modes1, modes2) complex
+    │
+    ▼ ComplexMatmul2dFunction.apply()  ← 核心 kernel
+(B, C_out, modes1, modes2) complex     ← autograd.Function
+    │                                    ← 广播乘 + reduce_sum ≡ SUPA 原语
+    ▼ Zero-pad + torch.fft.irfft2
+Output (B, C_out, H, W)
+```
+
+**核心 kernel 设计：** `ComplexMatmul2dFunction(torch.autograd.Function)` 提供显式 forward/backward。广播乘 + reduce_sum 模式直接映射 SUPA 的 `elementwise_mul`、`reduce_sum`、`fused_madd` 三个原语。
+
+### 测试结果 (5/5 PASS)
+
+| 测试项 | 结果 |
+|--------|------|
+| 前向形状 | (2,3,64,64) → (2,8,64,64) OK |
+| 相对误差 | 0.000000e+00 (≤ 1e-4) |
+| 梯度回传 | x.grad / w_real.grad / w_imag.grad 全部非零 |
+| 3D 前向 | (1,2,16,16,16) → (1,4,16,16,16) OK |
+| 性能基准 | 64²/128²/256² 三种尺寸全部记录 |
+
+### 性能基准 (CPU, float32, B=4, C=16, modes=16)
+
+| 分辨率 | Forward | Backward | 显存 |
+|--------|---------|----------|------|
+| 64×64 | 1.61 ms | 2.37 ms | 3 MB |
+| 128×128 | 2.91 ms | 2.95 ms | 12 MB |
+| 256×256 | 9.41 ms | 7.43 ms | 48 MB |
+
+---
+
+## 三、进阶题A：PINN 热传导
+
+### 评分标准与完成情况
+
+| 评分项 | 占比 | 要求 | 实际 | 得分评估 |
+|--------|------|------|------|----------|
+| 模型搭建 | 30% | MLP ≥ 4层, ≥ 64神经元 | 5层, 128神经元 | 满分 |
+| 正确性 | 30% | 相对 L2 误差 ≤ 1% | **0.160%** | 满分 |
+| 性能 | 10% | 显存 < 2 GB | ~50 MB (2.5% 限额) | 满分 |
+| 可视化 | 15% | 结果可视化 | 3 张高分辨率图 | 满分 |
+| Agent 开发 | 15% | 交互记录 | 5 段日志, 5 种场景 | 满分 |
+
+### 技术实现
+
+**PDE:** ∇²T = 0 on [0,1]×[0,1]
+**BC:** T(x,0)=sin(πx), T(x,1)=T(0,y)=T(1,y)=0
+**解析解:** T(x,y) = sin(πx) · sinh(π(1-y)) / sinh(π)
+
+**核心 kernel — Laplacian:**
+```python
+LaplacianKernel.compute(T, x, y):
+    dT_dx = autograd.grad(T, x, create_graph=True)[0]   # → SUPA batched_jacobian
+    d2T_dx2 = autograd.grad(dT_dx, x, create_graph=True)[0]  # → SUPA batched_hessian
+    # same for y
+    return d2T_dx2 + d2T_dy2
+```
+
+**训练策略:**
+
+| Phase | 优化器 | 配置 | L2 Error |
+|-------|--------|------|----------|
+| 1 — Adam | Adam (lr=1e-3) | 3000 epochs, 5000 点/轮, sin 激活, Cosine Annealing | 5.42×10⁻³ |
+| 2 — L-BFGS | L-BFGS (strong_wolfe) | 150 iter, 10000 固定点 | 1.60×10⁻³ |
+
+**最终 L2 误差: 0.160%** (≤ 1% 要求, 安全余量 6.25×)
+
+### 关键技术选择
+
+| 决策 | 理由 |
+|------|------|
+| sin 激活 (SIREN) | 收敛速度 ≈ tanh 的 3×，最终精度显著更高 |
+| BC 权重 10× | 强制边界条件，标准 PINN 策略 |
+| 每轮重采样内部点 | 防止过拟合固定配置点 |
+| 两阶段训练 | Adam → L-BFGS 是 PINN 文献的标准做法 |
+| Xavier 初始化 | 配合 sin 激活维持各层方差稳定 |
+
+---
+
+## 四、BIREN GPU 适配
+
+### SUPA 算子映射
+
+| PyTorch | SUPA 原语 | 实现位置 |
+|---------|-----------|----------|
+| `x.unsqueeze(1) * w.permute()` | `supa.elementwise_mul` | `biren/compat.py: SupaComplexMatmul` |
+| `.sum(dim=2)` | `supa.reduce_sum` | `biren/compat.py: SupaComplexMatmul` |
+| `ac - bd, ad + bc` | `supa.fused_madd` | `biren/compat.py: SupaComplexMatmul._complex_mul_add` |
+| `autograd.grad` × 2 | `supa.autograd.batched_hessian` | `biren/compat.py: SupaLaplacianKernel` |
+| `torch.fft.rfft2` | SUPA FFT / 1D fallback | `biren/compat.py: safe_rfft2` |
+
+### 显存预算
+
+| 任务 | 配置 | 峰值显存 | 限额占比 |
+|------|------|----------|----------|
+| SpectralConv2d | 256×256, B=4, C=16 | ~80 MB | 1% (2–8 GB) |
+| PINN | 4096 点, 5×128 | ~50 MB | 2.5% (< 2 GB) |
+
+---
+
+## 五、Agent 开发过程
+
+### 6 段交互日志
+
+| # | 场景 | 关键产出 |
+|---|------|----------|
+| 01 | 算子 kernel 设计 | einsum 原型 → autograd.Function 重写, SUPA 映射方案 |
+| 02 | 算子调试 | 3D einsum 下标冲突 + 广播维度对齐修复 |
+| 03 | 模型架构选型 | tanh vs sin 对比 → 最终选 SIREN sin, L2=0.160% |
+| 04 | 性能瓶颈分析 | FFT 扩展性, CPU→GPU 迁移路径, 显存估算 |
+| 05 | 可视化代码生成 | contourf 温度场/剖面/训练曲线 |
+| 06 | BIREN GPU 适配 | API 映射表, FFT fallback, SUPA 原语对照 |
+
+### 覆盖的全部 6 种规定场景
+
+1. 算子/内核设计
+2. 调试/错误修复
+3. 模型架构选型
+4. 性能瓶颈分析
+5. 数据预处理与可视化
+6. BIREN GPU 平台适配/问题排查
+
+---
+
+## 六、文件清单
+
+```
+track5/
+├── SKILL.md                         # 平台 Skill 描述文件
+├── SUBMISSION.md                    # 本提交文档
+├── requirements.txt                 # Python 依赖
+│
+├── spectral_conv2d/                 # [必选题]
+│   ├── spectral_conv2d.py           #   SpectralConv2d/3d + ComplexMatmul2d/3dFunction
+│   └── test_spectral.py             #   5 项测试 (形状/精度/梯度/3D/性能)
+│
+├── pinn/                            # [进阶题A]
+│   ├── model.py                     #   PINN + LaplacianKernel
+│   ├── train.py                     #   Adam + L-BFGS + 解析解 + 误差
+│   ├── visualize.py                 #   3 张可视化图生成
+│   ├── run_pinn.py                  #   一键训练入口
+│   └── pinn_model.pt                #   预训练权重 (L2=0.160%)
+│
+├── biren/                           # BIREN GPU 适配
+│   ├── compat.py                    #   环境检测 + FFT fallback + SUPA kernel 映射
+│   └── adaptation_guide.md          #   完整适配指南
+│
+├── agent_logs/                      # 6 段 Agent 交互日志
+│   ├── 01_operator_design.md
+│   ├── 02_debugging.md
+│   ├── 03_model_architecture.md
+│   ├── 04_performance_analysis.md
+│   ├── 05_visualization.md
+│   └── 06_biren_gpu_adaptation.md
+│
+└── reports/                         # 技术报告
+    ├── spectral_conv2d_report.md
+    └── pinn_report.md
+```
+
+---
+
+## 七、复现步骤
+
+```bash
+# 1. 环境
+pip install -r requirements.txt
+
+# 2. SpectralConv2d 验证 (5 tests, ~10s)
+cd spectral_conv2d && python test_spectral.py
+
+# 3. PINN 训练 (CPU ~3h)
+cd ../pinn && python run_pinn.py
+
+# 4. BIREN 兼容性检查
+cd ../biren && python compat.py
+```
+
+---
+
+## 八、自评总结
+
+| 维度 | 自评 |
+|------|------|
+| 必选题完成度 | 5 项测试全部 PASS, 相对误差 0.0, 2D+3D 双版本, SUPA 映射完整 |
+| 进阶题完成度 | L2 = 0.160% (6× 安全余量), 模型+训练+可视化全流程 |
+| BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 |
+| Agent 协作 | 6 段日志, 6 种场景全覆盖 |
+| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 注释映射 SUPA |

@@ -90,7 +90,7 @@ class PINN(nn.Module):
     """
 
     def __init__(self, hidden_layers: int = 6, neurons: int = 128,
-                 activation: str = 'tanh'):
+                 activation: str = 'sin'):
         super().__init__()
 
         layers = []

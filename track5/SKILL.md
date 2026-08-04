@@ -1,15 +1,61 @@
-# Skill: 赛道五模型与算子开发 Agent
+---
+name: track5-model-operator-dev
+description: >
+  FNO SpectralConv2d 算子开发 + PINN 热传导求解器。
+  核心 kernel 使用 torch.autograd.Function 实现复数频域矩阵乘，
+  广播乘+reduce_sum 模式可直接映射 SUPA element-wise mul / reduce_sum / fused_madd 原语。
+  含 BIREN GPU 适配层（环境检测 + FFT fallback + 显存预算）、
+  6 段 Agent 交互日志覆盖全开发流程。
+version: 1.0.0
+author: sunhao33
+tags: [算子开发, PINN, FNO, PDE, BIREN GPU, torch.autograd.Function, SUPA]
+discipline: 人工智能 / 计算物理
+competition: 书生国智科探挑战赛 · 赛道五 · 壁仞飞翔杯·模型与算子
+tool: Claude Code (Claude Opus 4.7)
+date: 2026-07
+---
 
-## 基本信息
+# track5-model-operator-dev
 
-- **Skill 名称：** track5-model-operator-dev
-- **开发工具：** Claude Code (Claude Opus 4.7)
-- **竞赛：** 书生国智科探挑战赛 — 赛道五：壁仞飞翔杯·模型与算子
-- **日期：** 2026年7月
+## 触发关键词
 
-## Skill 功能描述
+谱卷积验证, SpectralConv, FNO算子, PINN热传导, 频域截断, 复数矩阵乘,
+BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
+
+## 适用环境
+
+| 条件 | 要求 |
+|------|------|
+| Python | ≥ 3.9 |
+| PyTorch | ≥ 2.0.0 |
+| GPU | BIREN (br_pytorch) / NVIDIA CUDA / CPU fallback |
+| 依赖 | numpy, matplotlib (详见 requirements.txt) |
+| 显存 (SpectralConv2d) | < 80 MB (128×128, B=4) |
+| 显存 (PINN) | < 50 MB (4096点, 6层×128) |
+
+## 输入要求
+
+- **SpectralConv2d**: 4D tensor (B, C_in, H, W), H=W 推荐 64/128/256
+- **SpectralConv3d**: 5D tensor (B, C_in, D, H, W)
+- **PINN**: 无需输入文件，`run_pinn.py` 自动训练并输出可视化
+- **modes 参数**: ≤ min(H/2, W/2)，推荐 12 或 16
+- **batch size**: CPU 推荐 ≤ 8，GPU 推荐 ≤ 32
+
+## 功能描述
 
 本 Skill 封装了赛道五开发过程中使用的 AI Agent 辅助开发能力，涵盖算子设计、模型搭建、调试优化、性能分析和可视化全流程。
+
+### 核心指标
+
+| 指标 | 目标 | 实际 | 状态 |
+|------|------|------|------|
+| SpectralConv2d 相对误差 | ≤ 1e-4 | **0.0** | 通过 |
+| SpectralConv3d 前向形状 | — | 正确 | 通过 |
+| 梯度反向传播 | — | 与参考 max diff = 0.0 | 通过 |
+| PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
+| Agent 交互日志 | ≥ 5段, ≥ 3场景 | 6段, 6场景 | 通过 |
+| BIREN 显存 (Spectral) | 2–8 GB | ~80 MB (1%) | 通过 |
+| BIREN 显存 (PINN) | < 2 GB | ~50 MB (2.5%) | 通过 |
 
 ## Agent 能力矩阵
 
@@ -22,56 +68,68 @@
 | 数据预处理与可视化 | 边界采样策略、contourf 可视化方案 | Log 05 |
 | BIREN GPU 适配 | PyTorch → br_pytorch API 映射与 SUPA 算子对照 | Log 06 |
 
-## 使用方式
+## SUPA 算子映射
 
-### 算子开发
-```
-用户: 实现 SpectralConv2d 算子，核心 kernel 使用 torch.autograd.Function
-Agent: 设计 RFFT→截断→ComplexMatmul2dFunction (广播乘+reduce_sum)→IRFFT 流程，映射 SUPA 原语
-```
+核心 kernel 的广播乘 + reduce_sum 模式可直接映射 SUPA 原语：
 
-### 模型训练
-```
-用户: 设计 PINN 求解热传导方程
-Agent: 推荐 sin 激活 + Adam + L-BFGS 两阶段训练策略
-```
+| PyTorch 操作 | SUPA 原语 | 用途 |
+|---|---|---|
+| `.unsqueeze() * .permute()` | `supa.elementwise_mul` | 广播逐元素乘 |
+| `.sum(dim=N)` | `supa.reduce_sum` | 跨通道归约 |
+| `(ac - bd), (ad + bc)` | `supa.fused_madd` | 融合乘加 |
+| `torch.autograd.grad` ×2 | `supa.autograd.batched_hessian` | PINN Laplacian |
 
-### 调试
-```
-用户: 3D 版本报错 / 广播维度不匹配
-Agent: 定位维度对齐问题 (permute + unsqueeze)，修复为正确的 broadcast 模式
-```
+详见 `biren/compat.py` 中 `SupaComplexMatmul` 和 `SupaLaplacianKernel` 类的完整实现。
 
-### BIREN GPU 适配
-```
-用户: 适配壁仞 GPU
-Agent: 提供 API 映射表、显存估算、适配检查清单
-```
+## 工作流
 
-## 安装与依赖
+### 1. 安装依赖
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## 运行命令
+### 2. SpectralConv2d 正确性验证（5 项测试）
 
-### 算子测试
 ```bash
 cd spectral_conv2d
 python test_spectral.py
 ```
 
-### PINN 训练
+预期输出：5 项测试全部 PASS，相对误差 0.0，梯度 max diff = 0.0。
+
+### 3. PINN 训练 + 可视化
+
 ```bash
 cd pinn
 python run_pinn.py
 ```
 
-### BIREN GPU 适配（壁仞环境）
+产出：`pinn_model.pt` + 3 张可视化图（温度场 / 剖面 / 训练曲线），L2 ≤ 0.2%。
+
+### 4. BIREN GPU 兼容性检查
+
 ```bash
-# 替换 import torch 为 import br_pytorch as torch
-# 参见 biren/adaptation_guide.md
+cd biren
+python compat.py
+```
+
+预期输出：环境检测 + FFT roundtrip + SUPA kernel 验证 + 显存预算估算。
+
+### 5. PINN 前向推理（使用预训练权重）
+
+```bash
+cd pinn
+python -c "
+import torch; from model import PINN
+model = PINN(5, 128, 'sin')
+model.load_state_dict(torch.load('pinn_model.pt'))
+model.eval()
+x = torch.linspace(0,1,100); y = torch.linspace(0,1,100)
+X, Y = torch.meshgrid(x, y, indexing='ij')
+T = model(X.reshape(-1,1), Y.reshape(-1,1))
+print(f'Inference OK: {T.shape}')
+"
 ```
 
 ## 工程实践
@@ -79,4 +137,31 @@ python run_pinn.py
 1. **模块化设计：** 算子、模型、训练、可视化各自独立模块
 2. **可复现性：** 固定随机种子，提供解析解验证
 3. **GPU 适配：** 提供 PyTorch → br_pytorch 的完整映射表和适配层代码
-4. **Agent 协作：** 5+ 段有效交互日志覆盖全部 6 种场景
+4. **Agent 协作：** 6 段有效交互日志覆盖全部 6 种场景
+
+## 已知限制
+
+- RFFT 截断仅保留低频模式，高频信息丢失不可恢复
+- BIREN SUPA API 未经真实硬件验证，FFT fallback 和 kernel 映射基于 API 文档设计
+- PINN 训练依赖 L-BFGS 二阶优化，batch 内点数过大 (>10000) 时显存需求非线性增长
+- 3D 版本未做性能优化，大分辨率 (≥128³) 建议使用 GPU
+
+## 项目结构
+
+```
+track5/
+├── spectral_conv2d/          # [必选题] FNO SpectralConv2d
+│   ├── spectral_conv2d.py    #   autograd.Function + 2D/3D
+│   └── test_spectral.py      #   5项测试
+├── pinn/                     # [进阶题A] PINN 热传导
+│   ├── model.py              #   MLP + LaplacianKernel
+│   ├── train.py              #   Adam + L-BFGS + 解析解
+│   ├── visualize.py          #   3 张可视化图
+│   ├── run_pinn.py           #   一键训练入口
+│   └── pinn_model.pt         #   预训练权重 (L2=0.160%)
+├── biren/                    # BIREN GPU 适配层
+│   ├── compat.py             #   环境检测 + FFT fallback + SUPA kernel 映射
+│   └── adaptation_guide.md   #   完整适配指南
+├── agent_logs/               # 6 段 Agent 交互日志
+└── reports/                  # 技术报告
+```

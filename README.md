@@ -4,6 +4,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/sunhao33/track5-model-operator"><img src="https://img.shields.io/badge/GitHub-sunhao33/track5--model--operator-blue?logo=github" alt="GitHub"></a>
   <img src="https://img.shields.io/badge/PyTorch-2.0+-ee4c2c?logo=pytorch&logoColor=white" alt="PyTorch">
   <img src="https://img.shields.io/badge/BIREN_GPU-Compatible-6c5ce7" alt="BIREN GPU">
   <img src="https://img.shields.io/badge/PINN_L2_Error-0.16%25-success" alt="PINN L2">
@@ -213,7 +214,11 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 
 ---
 
+## 🔗 Links
+
+- **GitHub:** [sunhao33/track5-model-operator](https://github.com/sunhao33/track5-model-operator)
+- **Platform:** [Intern InkStone — track5-model-operator-dev](https://discovery.intern-ai.org.cn/scp/skill/349)
+
 ## 📄 License
 
 This project is submitted for the AI4S Competition (书生国智科探挑战赛). All rights reserved.
-··
