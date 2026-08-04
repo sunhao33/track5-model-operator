@@ -10,6 +10,11 @@ import os
 import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import torch
+
+# Reproducibility: fixed seed for deterministic training
+torch.manual_seed(42)
+
 from model import PINN
 from train import train_pinn, finetune_lbfgs, relative_l2_error
 from visualize import plot_results
@@ -85,7 +90,6 @@ def main():
     plot_results(model, history, save_dir)
 
     # Save model
-    import torch
     model_path = os.path.join(save_dir, 'pinn_model.pt')
     torch.save(model.state_dict(), model_path)
     print(f"Model saved: {model_path}")

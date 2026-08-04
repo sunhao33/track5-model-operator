@@ -77,7 +77,7 @@ PINN 训练完成后需要生成可视化结果用于竞赛提交。请帮我生
 pinn/
   temperature_field.png       # 温度场三连图
   temperature_profiles.png    # 截面温度剖面
-  training_curves.png         # 损失 + 误差曲线
+  summary_card.png            # 训练概览卡片（损失 + 误差曲线）
 ```
 
 ---

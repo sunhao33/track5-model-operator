@@ -102,6 +102,6 @@ def plot_results(model, history, save_dir: str = '.'):
         axes[1].legend()
 
         plt.tight_layout()
-        plt.savefig(f'{save_dir}/training_curves.png', dpi=150, bbox_inches='tight')
+        plt.savefig(f'{save_dir}/summary_card.png', dpi=150, bbox_inches='tight')
         plt.close()
-        print(f"  Saved: {save_dir}/training_curves.png")
+        print(f"  Saved: {save_dir}/summary_card.png")

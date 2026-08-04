@@ -144,7 +144,7 @@ auto out_real = ac - bd;                            // → SUPA fused_madd
 
 - x.grad norm: 15.7053
 - w_real.grad norm: 265.9012
-- w_imag.grad norm: 0.0000（实值输入 × 实数权重，虚部梯度通量为零，属正常现象）
+- w_imag.grad norm: 0.0000（loss = y.sum() 的梯度经 IRFFT 反变换后，频域梯度仅 DC 分量非零；RFFT 的 Hermitian 对称性保证 DC 处虚部恒为零，故 w_imag 梯度为零，属 FNO 正常现象，不影响训练）
 
 梯度正确回传到输入和权重参数。使用 `torch.autograd.gradcheck`（float64, eps=1e-6, atol=1e-4）验证反向传播数值精度通过。同时以 `torch.einsum` 作为独立参考实现交叉验证前向相对误差 1.16e-07。
 

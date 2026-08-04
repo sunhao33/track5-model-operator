@@ -30,7 +30,7 @@ repo: https://github.com/sunhao33/track5-model-operator
 |--------|------|------|------|----------|
 | 正确性 | 35% | 相对误差 ≤ 1e-4 | **0.0** (与 einsum 参考完全一致) | 满分 |
 | 性能 | 25% | 256×256 benchmark | 前向 9.25ms / 反向 7.56ms (CPU) | — |
-| 代码质量 | 10% | SUPA/torch.extension | `torch.autograd.Function` + `torch.extension` (C++/ATen) 双重实现 | — |
+| 代码质量 | 10% | SUPA/torch.extension | `torch.autograd.Function` (主路径) + `torch.extension` (C++/ATen 辅助) | — |
 | Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 6 段日志, 6 种场景 | 满分 |
 | 扩展能力 | 15% | 2D + 3D 支持 | `SpectralConv2d` + `SpectralConv3d` | 满分 |
 
@@ -52,7 +52,7 @@ Input (B, C_in, H, W)
 Output (B, C_out, H, W)
 ```
 
-**核心 kernel 设计：** 提供双重实现 — (1) `ComplexMatmul2dFunction(torch.autograd.Function)` Python 版本，显式 forward/backward；(2) `cpp/complex_matmul.cpp` C++/ATen torch.extension 版本，含完整 `torch::autograd::Function`。广播乘 + reduce_sum 模式直接映射 SUPA 的 `elementwise_mul`、`reduce_sum`、`fused_madd` 三个原语。C++ 与 Python 前向/反向/梯度输出完全一致 (max diff = 0.0)。
+**核心 kernel 设计：** (1) `ComplexMatmul2dFunction(torch.autograd.Function)` Python 主实现，显式 forward/backward；(2) `cpp/complex_matmul.cpp` C++/ATen 独立算子函数（forward/backward），编译验证通过，Python wrapper 封装为 torch.autograd.Function 供调用。广播乘 + reduce_sum 模式可映射至 SUPA 的 `elementwise_mul`、`reduce_sum`、`fused_madd` 三个原语（逐元素运算已在 Biren106M 验证正确）。C++ 算子与 Python 前向/反向输出完全一致 (max diff = 0.0)。
 
 ### 测试结果 (5/5 PASS)
 
@@ -218,7 +218,7 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 | 03 | 模型架构选型 | tanh vs sin 对比 → 最终选 SIREN sin, L2=0.160% |
 | 04 | 性能瓶颈分析 | FFT 扩展性, CPU→GPU 迁移路径, 显存估算 |
 | 05 | 可视化代码生成 | contourf 温度场/剖面/训练曲线 |
-| 06 | BIREN GPU 适配 | API 映射表, FFT fallback, SUPA 原语对照 |
+| 06 | BIREN GPU 适配 | API 映射表, FFT fallback, SUPA 原语预留接口 |
 
 ### 覆盖的全部 6 种规定场景
 
@@ -296,8 +296,8 @@ cd ../biren && python compat.py
 
 | 维度 | 自评 |
 |------|------|
-| 必选题完成度 | 5 项测试全部 PASS, 相对误差 0.0, 2D+3D 双版本, SUPA 映射完整 |
+| 必选题完成度 | 5 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, SUPA 预留映射接口 |
 | 进阶题完成度 | L2 = 0.160% (6× 安全余量), 模型+训练+可视化全流程 |
 | BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 |
 | Agent 协作 | 6 段日志, 6 种场景全覆盖 |
-| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 注释映射 SUPA |
+| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, SUSPA 算子接口预留 |

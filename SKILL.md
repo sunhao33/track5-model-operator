@@ -44,7 +44,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 ## 功能描述
 
-本 Skill 为赛道五完整交付物：必选题 SpectralConv2d/3d 频域卷积算子（torch.autograd.Function + torch.extension C++/ATen 双重实现）与进阶题A PINN 热传导求解器（SIREN MLP + Adam/L-BFGS 两阶段训练），含 BIREN GPU 适配层（Biren106M 实机验证通过）及 6 段 Agent 开发日志。
+本 Skill 为赛道五完整交付物：必选题 SpectralConv2d/3d 频域卷积算子（Python torch.autograd.Function + C++/ATen 辅助算子，Biren106M 编译验证）与进阶题A PINN 热传导求解器（SIREN MLP + Adam/L-BFGS 两阶段训练），含 BIREN GPU 适配层（Biren106M 实机验证通过）及 6 段 Agent 开发日志。
 
 ### 核心指标
 
@@ -64,7 +64,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 | 能力域 | 描述 | 交互日志 |
 |--------|------|----------|
-| 算子 kernel 设计 | SpectralConv2d 频域复数矩阵乘的 torch.autograd.Function 实现 (映射 SUPA kernel) | Log 01 |
+| 算子 kernel 设计 | SpectralConv2d 频域复数矩阵乘的 torch.autograd.Function 实现 (可映射至 SUPA 原语) | Log 01 |
 | 算子调试/优化 | 广播乘维度对齐错误的诊断与修复 | Log 02 |
 | 模型架构选型 | PINN 的网络深度/宽度/激活函数/tanh vs sin 选型 | Log 03 |
 | 性能瓶颈分析 | FFT 扩展性分析、CPU→GPU 迁移路径 | Log 04 |
