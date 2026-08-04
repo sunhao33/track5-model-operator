@@ -111,7 +111,7 @@ def safe_irfftn(x_ft: torch.Tensor, s, dim=(-3, -2, -1)):
         result = x_ft
         for d in sorted(dim, reverse=True):
             if d == dim[-1]:
-                result = torch.fft.irfft(result, s=s[1], dim=d)
+                result = torch.fft.irfft(result, s=s[-1], dim=d)
             else:
                 result = torch.fft.ifft(result, dim=d)
         return result
@@ -311,8 +311,8 @@ def check_compatibility():
     print(f"\n  Estimated Memory (SpectralConv2d, 128x128, B=4, C=8/16):")
     mem = estimate_spectral_memory(4, 8, 16, 12, 12, 128, 128)
     print(f"    Total: {mem['total']:.1f} MB")
-    print(f"  Estimated Memory (PINN, 4096 points, 6x128):")
-    mem = estimate_pinn_memory(4096, 6, 128)
+    print(f"  Estimated Memory (PINN, 4096 points, 5x128):")
+    mem = estimate_pinn_memory(4096, 5, 128)
     print(f"    Total: {mem['total']:.1f} MB")
 
 

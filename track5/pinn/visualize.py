@@ -20,18 +20,19 @@ from train import analytical_solution
 def plot_results(model, history, save_dir: str = '.'):
     """Generate all visualization plots."""
     model.eval()
+    device = next(model.parameters()).device
 
     # ---- 1. Temperature field comparison ----
     n_grid = 200
-    x = torch.linspace(0, 1, n_grid)
-    y = torch.linspace(0, 1, n_grid)
+    x = torch.linspace(0, 1, n_grid, device=device)
+    y = torch.linspace(0, 1, n_grid, device=device)
     X, Y = torch.meshgrid(x, y, indexing='ij')
     x_flat = X.reshape(-1)
     y_flat = Y.reshape(-1)
 
     with torch.no_grad():
-        T_pred = model(x_flat, y_flat).reshape(n_grid, n_grid).numpy()
-    T_exact = analytical_solution(x_flat, y_flat).reshape(n_grid, n_grid).numpy()
+        T_pred = model(x_flat, y_flat).reshape(n_grid, n_grid).cpu().numpy()
+    T_exact = analytical_solution(x_flat, y_flat).reshape(n_grid, n_grid).cpu().numpy()
     T_error = np.abs(T_pred - T_exact)
 
     fig, axes = plt.subplots(1, 3, figsize=(18, 5))
@@ -64,14 +65,14 @@ def plot_results(model, history, save_dir: str = '.'):
     y_slices = [0.25, 0.5, 0.75]
 
     for idx, y_val in enumerate(y_slices):
-        x_line = torch.linspace(0, 1, 200)
+        x_line = torch.linspace(0, 1, 200, device=device)
         y_line = y_val * torch.ones_like(x_line)
         with torch.no_grad():
-            T_line_pred = model(x_line, y_line).squeeze().numpy()
-        T_line_exact = analytical_solution(x_line, y_line).squeeze().numpy()
+            T_line_pred = model(x_line, y_line).squeeze().cpu().numpy()
+        T_line_exact = analytical_solution(x_line, y_line).squeeze().cpu().numpy()
 
-        axes[idx].plot(x_line.numpy(), T_line_pred, 'r-', label='PINN', linewidth=2)
-        axes[idx].plot(x_line.numpy(), T_line_exact, 'b--', label='Exact', linewidth=2)
+        axes[idx].plot(x_line.cpu().numpy(), T_line_pred, 'r-', label='PINN', linewidth=2)
+        axes[idx].plot(x_line.cpu().numpy(), T_line_exact, 'b--', label='Exact', linewidth=2)
         axes[idx].set_title(f'Temperature at y = {y_val}')
         axes[idx].set_xlabel('x'); axes[idx].set_ylabel('T')
         axes[idx].legend()

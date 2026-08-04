@@ -50,8 +50,7 @@ def sample_boundary(n_pts_per_edge: int = 100):
 
 
 def sample_interior(n_pts: int = 10000):
-    """Sample interior collocation points using Latin Hypercube / uniform sampling."""
-    # Stratified sampling for better coverage
+    """Sample interior collocation points using uniform random sampling."""
     x = torch.rand(n_pts)
     y = torch.rand(n_pts)
     return x.unsqueeze(-1), y.unsqueeze(-1)
@@ -59,8 +58,10 @@ def sample_interior(n_pts: int = 10000):
 
 def relative_l2_error(model, n_test: int = 20000):
     """Compute relative L2 error on a uniform grid."""
-    x = torch.linspace(0, 1, int(math.sqrt(n_test)))
-    y = torch.linspace(0, 1, int(math.sqrt(n_test)))
+    device = next(model.parameters()).device
+    n_side = int(math.sqrt(n_test))
+    x = torch.linspace(0, 1, n_side, device=device)
+    y = torch.linspace(0, 1, n_side, device=device)
     X, Y = torch.meshgrid(x, y, indexing='ij')
     x_flat = X.reshape(-1)
     y_flat = Y.reshape(-1)

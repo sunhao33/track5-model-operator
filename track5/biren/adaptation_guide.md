@@ -166,9 +166,9 @@ print(f"Spectral memory: {mem['total']:.1f} MB")
 # → Spectral memory: ~48 MB
 
 # PINN 显存预估
-mem = estimate_pinn_memory(n_points=4096, hidden_layers=6, neurons=128)
+mem = estimate_pinn_memory(n_points=4096, hidden_layers=5, neurons=128)
 print(f"PINN memory: {mem['total']:.1f} MB")
-# → PINN memory: ~30 MB
+# → PINN memory: ~20 MB (budget baseline; actual peak ~50 MB with autograd + optimizer)
 ```
 
 ## Verification Checklist

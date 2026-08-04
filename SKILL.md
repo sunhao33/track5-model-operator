@@ -32,7 +32,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | GPU | BIREN (torch_br) / NVIDIA CUDA / CPU fallback |
 | 依赖 | numpy, matplotlib (详见 requirements.txt) |
 | 显存 (SpectralConv2d) | < 80 MB (128×128, B=4) |
-| 显存 (PINN) | < 50 MB (4096点, 6层×128) |
+| 显存 (PINN) | < 50 MB (4096点, 5层×128) |
 
 ## 输入要求
 

@@ -8,8 +8,26 @@ SpectralConv2d / SpectralConv3d — FNO 核心算子
 提供显式前向/反向以适配 SUPA / torch.extension 迁移。
 """
 
+import os as _os
+import sys as _sys
 import torch
 import torch.nn as nn
+
+# ---- BIREN FFT compatibility layer ----
+# Wire safe FFT functions from biren/compat.py so SpectralConv2d/3d
+# auto-adapt to BIREN GPU (torch_br + SUPA) when available.
+# Falls back to standard torch.fft on CPU / CUDA.
+_PARENT_DIR = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+if _PARENT_DIR not in _sys.path:
+    _sys.path.insert(0, _PARENT_DIR)
+
+try:
+    from biren.compat import safe_rfft2, safe_irfft2, safe_rfftn, safe_irfftn
+except ImportError:
+    safe_rfft2  = torch.fft.rfft2
+    safe_irfft2 = torch.fft.irfft2
+    safe_rfftn  = torch.fft.rfftn
+    safe_irfftn = torch.fft.irfftn
 
 
 # ============================================================
@@ -208,8 +226,8 @@ class SpectralConv2d(nn.Module):
         """
         B, C, H, W = x.shape
 
-        # Step 1: RFFT2 (可替换为 SUPA FFT)
-        x_ft = torch.fft.rfft2(x)
+        # Step 1: RFFT2 (via BIREN compat layer — auto-fallback to torch.fft)
+        x_ft = safe_rfft2(x)
 
         # Step 2: 截断低频模式
         x_ft_trunc = x_ft[:, :, :self.modes1, :self.modes2]
@@ -226,8 +244,8 @@ class SpectralConv2d(nn.Module):
             dtype=torch.complex64, device=x.device)
         out_ft[:, :, :self.modes1, :self.modes2] = torch.complex(out_r, out_i)
 
-        # IRFFT2 (可替换为 SUPA IFFT)
-        out = torch.fft.irfft2(out_ft, s=(H, W))
+        # IRFFT2 (via BIREN compat layer — auto-fallback to torch.fft)
+        out = safe_irfft2(out_ft, s=(H, W))
 
         return out
 
@@ -270,8 +288,8 @@ class SpectralConv3d(nn.Module):
         """
         B, C, D, H, W = x.shape
 
-        # RFFTN (可替换为 SUPA 3D FFT)
-        x_ft = torch.fft.rfftn(x, dim=(-3, -2, -1))
+        # RFFTN (via BIREN compat layer — auto-fallback to torch.fft)
+        x_ft = safe_rfftn(x, dim=(-3, -2, -1))
         x_ft_trunc = x_ft[:, :,
                           :self.modes1, :self.modes2, :self.modes3]
 
@@ -287,8 +305,8 @@ class SpectralConv3d(nn.Module):
         out_ft[:, :, :self.modes1, :self.modes2, :self.modes3] = \
             torch.complex(out_r, out_i)
 
-        # IRFFTN (可替换为 SUPA 3D IFFT)
-        out = torch.fft.irfftn(out_ft, s=(D, H, W), dim=(-3, -2, -1))
+        # IRFFTN (via BIREN compat layer — auto-fallback to torch.fft)
+        out = safe_irfftn(out_ft, s=(D, H, W), dim=(-3, -2, -1))
         return out
 
     def extra_repr(self) -> str:

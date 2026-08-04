@@ -146,30 +146,30 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
 | Metric | Target | Actual | Status |
 |--------|--------|--------|--------|
-| SpectralConv2d relative error | ≤ 1e-4 | **0.0** | ✅ |
+| SpectralConv2d relative error | ≤ 1e-4 | **1.16e-07** (einsum ref) | ✅ |
 | SpectralConv3d forward | — | Shape correct | ✅ |
-| Gradient backprop | — | Max diff 0.0 vs reference | ✅ |
+| Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
 | PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |
 | Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 6 logs, 6 scenarios | ✅ |
-| BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (1%) | ✅ |
-| BIREN GPU memory (PINN) | < 2 GB | ~50 MB (2.5%) | ✅ |
+| BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | ✅ |
+| BIREN GPU memory (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | ✅ |
 
-### Performance (CPU, float32)
+### Performance (CPU, float32, B=4, C=16, modes=16)
 
 | Resolution | Forward | Backward | Memory |
 |------------|---------|----------|--------|
-| 64 × 64 | 0.95 ms | 1.36 ms | 3 MB |
-| 128 × 128 | 2.06 ms | 1.81 ms | 12 MB |
-| 256 × 256 | 7.86 ms | 5.28 ms | 48 MB |
+| 64 × 64 | 1.32 ms | 3.24 ms | 3 MB |
+| 128 × 128 | 3.35 ms | 2.45 ms | 12 MB |
+| 256 × 256 | 9.25 ms | 7.56 ms | 48 MB |
 
 ---
 
 ## 🖼️ PINN Visualization
 
 <p align="center">
-  <img src="track5/pinn/temperature_field.png" width="32%" alt="Temperature Field">
-  <img src="track5/pinn/temperature_profiles.png" width="32%" alt="Temperature Profiles">
-  <img src="track5/pinn/summary_card.png" width="32%" alt="Summary Card">
+  <img src="pinn/temperature_field.png" width="32%" alt="Temperature Field">
+  <img src="pinn/temperature_profiles.png" width="32%" alt="Temperature Profiles">
+  <img src="pinn/summary_card.png" width="32%" alt="Summary Card">
 </p>
 
 ---

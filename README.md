@@ -147,21 +147,21 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
 | Metric | Target | Actual | Status |
 |--------|--------|--------|--------|
-| SpectralConv2d relative error | ≤ 1e-4 | **0.0** | ✅ |
+| SpectralConv2d relative error | ≤ 1e-4 | **1.16e-07** (einsum ref) | ✅ |
 | SpectralConv3d forward | — | Shape correct | ✅ |
-| Gradient backprop | — | Max diff 0.0 vs reference | ✅ |
+| Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
 | PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |
 | Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 6 logs, 6 scenarios | ✅ |
-| BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (1%) | ✅ |
-| BIREN GPU memory (PINN) | < 2 GB | ~50 MB (2.5%) | ✅ |
+| BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | ✅ |
+| BIREN GPU memory (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | ✅ |
 
 ### Performance (CPU, float32)
 
 | Resolution | Forward | Backward | Memory |
 |------------|---------|----------|--------|
-| 64 × 64 | 0.95 ms | 1.36 ms | 3 MB |
-| 128 × 128 | 2.06 ms | 1.81 ms | 12 MB |
-| 256 × 256 | 7.86 ms | 5.28 ms | 48 MB |
+| 64 × 64 | 1.32 ms | 3.24 ms | 3 MB |
+| 128 × 128 | 3.35 ms | 2.45 ms | 12 MB |
+| 256 × 256 | 9.25 ms | 7.56 ms | 48 MB |
 
 ---
 
@@ -193,7 +193,7 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 - `.sum(dim=2)` → SUPA reduce_sum
 - `ac - bd` / `ad + bc` → SUPA fused multiply-add
 
-详见 [`biren/adaptation_guide.md`](biren/adaptation_guide.md)
+详见 [`track5/biren/adaptation_guide.md`](track5/biren/adaptation_guide.md)
 
 ---
 
@@ -210,7 +210,7 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 | 05 | 可视化代码生成 | contourf 温度场 / 剖面 / 训练曲线 |
 | 06 | BIREN GPU 适配 | API 映射表 + 显存预算 + FFT fallback |
 
-详见 [`agent_logs/`](agent_logs/)
+详见 [`track5/agent_logs/`](track5/agent_logs/)
 
 ---
 

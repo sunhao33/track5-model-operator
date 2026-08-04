@@ -29,7 +29,7 @@ def test_forward_shape():
 
 def test_relative_error():
     print("=" * 60)
-    print("Test 2: Relative error vs manual computation")
+    print("Test 2: Relative error vs independent einsum reference")
 
     torch.manual_seed(42)
     B, C_in, C_out, H, W = 1, 2, 3, 32, 32
@@ -38,36 +38,46 @@ def test_relative_error():
     conv = SpectralConv2d(C_in, C_out, modes1, modes2)
     x = torch.randn(B, C_in, H, W)
 
-    # Manual: RFFT2 -> truncate -> complex matmul -> IRFFT2
+    # Build frequency-domain reference using torch.einsum (independent of broadcast-mul path)
     x_ft = torch.fft.rfft2(x)
-    x_ft_trunc = x_ft[:, :, :modes1, :modes2]
+    xc = x_ft[:, :, :modes1, :modes2]
+    wc = torch.complex(conv.weights_real, conv.weights_imag)
+    ref_ft = torch.einsum('bimn,iomn->bomn', xc, wc)
 
-    # Match the layer's complex matmul formula — 广播乘 + sum over C_in
-    # xr: (B, C_in, M1, M2), wr: (C_in, C_out, M1, M2), contract over C_in
-    xr, xi = x_ft_trunc.real, x_ft_trunc.imag
-    wr, wi = conv.weights_real, conv.weights_imag
-    wr_t = wr.permute(1, 0, 2, 3).unsqueeze(0)  # (1, C_out, C_in, M1, M2)
-    wi_t = wi.permute(1, 0, 2, 3).unsqueeze(0)
-    fr = ((xr.unsqueeze(1) * wr_t).sum(dim=2) -
-          (xi.unsqueeze(1) * wi_t).sum(dim=2))
-    fi = ((xr.unsqueeze(1) * wi_t).sum(dim=2) +
-          (xi.unsqueeze(1) * wr_t).sum(dim=2))
-
-    y_ft_manual = torch.zeros(B, C_out, H, W // 2 + 1, dtype=torch.complex64)
-    y_ft_manual[:, :, :modes1, :modes2] = torch.complex(fr, fi)
-    y_manual = torch.fft.irfft2(y_ft_manual, s=(H, W))
+    y_ft_ref = torch.zeros(B, C_out, H, W // 2 + 1, dtype=torch.complex64)
+    y_ft_ref[:, :, :modes1, :modes2] = ref_ft
+    y_ref = torch.fft.irfft2(y_ft_ref, s=(H, W))
 
     y_conv = conv(x)
-    rel_error = (y_conv - y_manual).norm() / y_manual.norm()
+    rel_error = (y_conv - y_ref).norm() / y_ref.norm()
 
-    print(f"  Relative error: {rel_error.item():.6e}")
+    print(f"  Relative error vs einsum reference: {rel_error.item():.6e}")
     assert rel_error.item() < 1e-4, f"Error {rel_error.item():.2e} exceeds 1e-4!"
     print("  [OK] Within tolerance (1e-4)")
+    print()
+
+    # Also verify with non-square modes to catch dimension-swap bugs
+    B2, C_in2, C_out2, H2, W2 = 1, 2, 3, 40, 48
+    m1, m2 = 6, 8
+    conv2 = SpectralConv2d(C_in2, C_out2, m1, m2)
+    x2 = torch.randn(B2, C_in2, H2, W2)
+    x2_ft = torch.fft.rfft2(x2)
+    xc2 = x2_ft[:, :, :m1, :m2]
+    wc2 = torch.complex(conv2.weights_real, conv2.weights_imag)
+    ref2 = torch.einsum('bimn,iomn->bomn', xc2, wc2)
+    y2_ref_ft = torch.zeros(B2, C_out2, H2, W2 // 2 + 1, dtype=torch.complex64)
+    y2_ref_ft[:, :, :m1, :m2] = ref2
+    y2_ref = torch.fft.irfft2(y2_ref_ft, s=(H2, W2))
+    y2_conv = conv2(x2)
+    err2 = (y2_conv - y2_ref).norm() / y2_ref.norm()
+    print(f"  Non-square modes ({m1}x{m2}) error: {err2.item():.6e}")
+    assert err2.item() < 1e-4
+    print("  [OK] Non-square modes pass")
 
 
 def test_backward():
     print("=" * 60)
-    print("Test 3: Gradient backpropagation")
+    print("Test 3: Gradient backpropagation + numerical verification")
     conv = SpectralConv2d(3, 8, 10, 10)
     x = torch.randn(2, 3, 48, 48, requires_grad=True)
     y = conv(x)
@@ -81,6 +91,20 @@ def test_backward():
     print(f"  w_real.grad norm: {conv.weights_real.grad.norm().item():.4f}")
     print(f"  w_imag.grad norm: {conv.weights_imag.grad.norm().item():.4f}")
     print("  [OK] Backward passes correctly")
+    print()
+
+    # Numerical gradient verification via torch.autograd.gradcheck
+    print("  gradcheck (float64, ComplexMatmul2dFunction):")
+    from spectral_conv2d import ComplexMatmul2dFunction
+    xr = torch.randn(2, 3, 4, 4, dtype=torch.float64, requires_grad=True)
+    xi = torch.randn(2, 3, 4, 4, dtype=torch.float64, requires_grad=True)
+    wr = torch.randn(3, 2, 4, 4, dtype=torch.float64, requires_grad=True)
+    wi = torch.randn(3, 2, 4, 4, dtype=torch.float64, requires_grad=True)
+    ok = torch.autograd.gradcheck(
+        ComplexMatmul2dFunction.apply, (xr, xi, wr, wi),
+        eps=1e-6, atol=1e-4, rtol=1e-3)
+    assert ok, "gradcheck failed!"
+    print("  [OK] gradcheck passed")
 
 
 def test_3d_forward():

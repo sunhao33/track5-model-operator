@@ -35,14 +35,21 @@ def test_01_cpp_availability():
     if cpp_available():
         print("  [OK] C++ extension loaded successfully")
     else:
-        print("  [INFO] C++ extension not compiled, testing fallback parity")
+        print("  [SKIP] C++ extension not compiled — skipping parity tests")
+        print("  Run: cd cpp && python setup.py install")
     print()
+    return cpp_available()
 
 
-def test_02_forward_2d():
+def test_02_forward_2d(cpp_ok: bool = True):
     """Compare C++ and Python forward outputs."""
     print("=" * 60)
     print("Test 2: 2D Forward — C++ vs Python")
+
+    if not cpp_ok:
+        print("  [SKIP] C++ extension not available")
+        print()
+        return
 
     xr = torch.randn(2, 3, 8, 8)
     xi = torch.randn(2, 3, 8, 8)
@@ -70,10 +77,15 @@ def test_02_forward_2d():
     print()
 
 
-def test_03_backward_2d():
+def test_03_backward_2d(cpp_ok: bool = True):
     """Compare C++ and Python backward gradients."""
     print("=" * 60)
     print("Test 3: 2D Backward — C++ vs Python")
+
+    if not cpp_ok:
+        print("  [SKIP] C++ extension not available")
+        print()
+        return
 
     xr = torch.randn(2, 3, 8, 8, requires_grad=True)
     xi = torch.randn(2, 3, 8, 8, requires_grad=True)
@@ -119,10 +131,15 @@ def test_03_backward_2d():
     print()
 
 
-def test_04_forward_3d():
+def test_04_forward_3d(cpp_ok: bool = True):
     """Compare C++ and Python forward outputs for 3D."""
     print("=" * 60)
     print("Test 4: 3D Forward — C++ vs Python")
+
+    if not cpp_ok:
+        print("  [SKIP] C++ extension not available")
+        print()
+        return
 
     xr = torch.randn(1, 2, 4, 4, 4)
     xi = torch.randn(1, 2, 4, 4, 4)
@@ -146,10 +163,15 @@ def test_04_forward_3d():
     print()
 
 
-def test_05_performance():
+def test_05_performance(cpp_ok: bool = True):
     """Compare C++ vs Python execution time."""
     print("=" * 60)
     print("Test 5: Performance — C++ vs Python")
+
+    if not cpp_ok:
+        print("  [SKIP] C++ extension not available")
+        print()
+        return
 
     xr = torch.randn(4, 16, 16, 16)
     xi = torch.randn(4, 16, 16, 16)
@@ -184,11 +206,14 @@ def test_05_performance():
 
 
 if __name__ == '__main__':
-    test_01_cpp_availability()
-    test_02_forward_2d()
-    test_03_backward_2d()
-    test_04_forward_3d()
-    test_05_performance()
+    cpp_ok = test_01_cpp_availability()
+    test_02_forward_2d(cpp_ok)
+    test_03_backward_2d(cpp_ok)
+    test_04_forward_3d(cpp_ok)
+    test_05_performance(cpp_ok)
 
     print("=" * 60)
-    print("All C++ extension tests completed!")
+    if cpp_ok:
+        print("All C++ extension tests completed!")
+    else:
+        print("C++ extension tests skipped — build with: cd cpp && python setup.py install")
