@@ -23,7 +23,7 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
     计算: out_{b,o,n,m} = sum_i x_{b,i,n,m} * w_{i,o,n,m}
 
-    einsum 语义: bimn,ionm->bonm  (contract over i=C_in)
+    einsum 语义: bimn,iomn->bomn  (contract over i=C_in)
 
     SUPA 映射:
       实部/虚部逐元素乘 -> SUPA element-wise mul
@@ -113,7 +113,7 @@ class ComplexMatmul3dFunction(torch.autograd.Function):
 
     计算: out_{b,o,n,m,p} = sum_i x_{b,i,n,m,p} * w_{i,o,n,m,p}
 
-    einsum 语义: bimnp,ionmp->bonmp  (contract over i=C_in)
+    einsum 语义: bimnp,iomnp->bonmp  (contract over i=C_in)
 
     Tensor shapes:
       x:    (B, C_in,  M1, M2, M3) complex

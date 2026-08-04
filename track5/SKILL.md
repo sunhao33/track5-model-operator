@@ -4,9 +4,9 @@ description: >
   面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
   必选题：2D/3D 频域截断 + torch.autograd.Function + torch.extension (C++/ATen)
   复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum/fused_madd，
-  相对误差 0.0。进阶题A：SIREN 风格 MLP + LaplacianKernel + Adam/L-BFGS 两阶段训练，
-  相对 L2 误差 0.160%。含 BIREN 适配层（环境检测、FFT fallback、显存预算）
-  与 6 段 Agent 开发日志。
+  相对误差 0.0，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
+  LaplacianKernel + Adam/L-BFGS 两阶段训练，相对 L2 误差 0.160%。含 BIREN 适配层
+  （环境检测、FFT fallback、显存预算）与 6 段 Agent 开发日志。
 version: 1.0.0
 author: sunhao33
 tags: [算子开发, PINN, FNO, PDE, BIREN GPU, torch.autograd.Function, torch.extension, SUPA, C++]
@@ -29,7 +29,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 |------|------|
 | Python | ≥ 3.9 |
 | PyTorch | ≥ 2.0.0 |
-| GPU | BIREN (br_pytorch) / NVIDIA CUDA / CPU fallback |
+| GPU | BIREN (torch_br) / NVIDIA CUDA / CPU fallback |
 | 依赖 | numpy, matplotlib (详见 requirements.txt) |
 | 显存 (SpectralConv2d) | < 80 MB (128×128, B=4) |
 | 显存 (PINN) | < 50 MB (4096点, 6层×128) |
@@ -54,9 +54,11 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | SpectralConv3d 前向形状 | — | 正确 | 通过 |
 | 梯度反向传播 | — | 与参考 max diff = 0.0 | 通过 |
 | PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
+| C++ extension 编译 | — | Biren106M 环境通过 | 通过 |
+| BIREN GPU kernel | — | 2.15x 加速 (64x64) | 通过 |
 | Agent 交互日志 | ≥ 5段, ≥ 3场景 | 6段, 6场景 | 通过 |
-| BIREN 显存 (Spectral) | 2–8 GB | ~80 MB (1%) | 通过 |
-| BIREN 显存 (PINN) | < 2 GB | ~50 MB (2.5%) | 通过 |
+| BIREN 显存 (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | 通过 |
+| BIREN 显存 (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | 通过 |
 
 ## Agent 能力矩阵
 
@@ -67,7 +69,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | 模型架构选型 | PINN 的网络深度/宽度/激活函数/tanh vs sin 选型 | Log 03 |
 | 性能瓶颈分析 | FFT 扩展性分析、CPU→GPU 迁移路径 | Log 04 |
 | 数据预处理与可视化 | 边界采样策略、contourf 可视化方案 | Log 05 |
-| BIREN GPU 适配 | PyTorch → br_pytorch API 映射与 SUPA 算子对照 | Log 06 |
+| BIREN GPU 适配 | PyTorch → torch_br API 映射与 SUPA 算子对照 | Log 06 |
 
 ## SUPA 算子映射
 
@@ -155,13 +157,13 @@ print(f'Inference OK: {T.shape}')
 
 1. **模块化设计：** 算子、模型、训练、可视化各自独立模块
 2. **可复现性：** 固定随机种子，提供解析解验证
-3. **GPU 适配：** 提供 PyTorch → br_pytorch 的完整映射表和适配层代码
+3. **GPU 适配：** 提供 PyTorch → torch_br 的完整映射表和适配层代码
 4. **Agent 协作：** 6 段有效交互日志覆盖全部 6 种场景
 
 ## 已知限制
 
 - RFFT 截断仅保留低频模式，高频信息丢失不可恢复
-- BIREN SUPA API 未经真实硬件验证，FFT fallback 和 kernel 映射基于 API 文档设计
+- BIREN SDK 1.11.0.0.rc2 FFT 精度待修复，建议使用 CPU fallback (safe_rfft2)
 - PINN 训练依赖 L-BFGS 二阶优化，batch 内点数过大 (>10000) 时显存需求非线性增长
 - 3D 版本未做性能优化，大分辨率 (≥128³) 建议使用 GPU
 

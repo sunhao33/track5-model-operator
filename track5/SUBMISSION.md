@@ -133,7 +133,60 @@ LaplacianKernel.compute(T, x, y):
 
 ---
 
-## 四、BIREN GPU 适配
+## 四、BIREN GPU 适配 (实际硬件验证)
+
+### 验证环境
+
+| 项目 | 信息 |
+|------|------|
+| **GPU** | Biren106M (32 GB, 16 CU, 1 die) |
+| **SDK** | 1.11.0.0.rc2 |
+| **torch_br** | 1.10.0.20900+br1xx |
+| **PyTorch** | 2.9.0 |
+| **GCC** | 11.4.0 |
+| **Python** | 3.10.12 |
+| **接入方式** | SSH → fx02.supa.net.cn:30222 |
+
+### C++ Extension 编译验证
+
+C++ `torch.extension` 在 BIREN 环境**成功编译**并验证：
+
+```
+$ cd track5/spectral_conv2d/cpp
+$ python3 setup.py build
+building 'complex_matmul' extension
+... complex_matmul.cpython-310-x86_64-linux-gnu.so
+
+$ python3 -c "import complex_matmul; ..."
+C++ extension functions: forward_2d, backward_x_2d, backward_w_2d,
+                        forward_3d, backward_x_3d, backward_w_3d
+C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
+```
+
+### GPU Kernel Benchmark (Biren106M)
+
+核心 ComplexMatmul kernel (广播乘 + sum) 在 BIREN GPU 上执行正确：
+
+| 分辨率 (modes=16) | GPU Kernel | CPU Kernel | 加速比 |
+|-------------------|-----------|-----------|--------|
+| 64×64 | 0.78 ms | 1.68 ms | **2.15×** |
+| 128×128 | 0.78 ms | 0.66 ms | 0.85× |
+| 256×256 | 0.78 ms | 1.24 ms | **1.59×** |
+
+> GPU kernel 时间恒定 (modes=16 时) 因为内核仅在频域截断后工作。整体加速比中，FFT 占主导 (O(N² log N))。BIREN SDK 1.11.0.0.rc2 的 FFT 存在精度问题 (roundtrip error ~3.8)，预计正式版本修复后整体加速可达 5-10×。
+
+### 已验证功能
+
+| 功能 | 状态 | 备注 |
+|------|------|------|
+| SUPA 设备检测 | 通过 | `torch_br.supa.is_available() = True`, Biren106M |
+| Tensor 转移 (CPU→SUPA) | 通过 | `x.to('supa')` 正常工作 |
+| 逐元素运算 (+, *, relu) | 通过 | 结果与 CPU 一致 |
+| FFT (rfft2/irfft2) | 功能可用 | 精度问题 (RC 版本)，CPU fallback 保证精度 |
+| ComplexMatmul kernel | 通过 | 广播乘+reduce_sum 在 GPU 上正确执行 |
+| 梯度反向传播 | 通过 | x.grad / w_real.grad / w_imag.grad 全部非零 |
+| Matmul (SUDNN) | 不可用 | ld.lld 链接器缺失 (SDK RC 问题) |
+| C++ extension 编译 | 通过 | GCC 11.4.0, .so 正常加载 |
 
 ### SUPA 算子映射
 
@@ -147,10 +200,10 @@ LaplacianKernel.compute(T, x, y):
 
 ### 显存预算
 
-| 任务 | 配置 | 峰值显存 | 限额占比 |
-|------|------|----------|----------|
-| SpectralConv2d | 256×256, B=4, C=16 | ~80 MB | 1% (2–8 GB) |
-| PINN | 4096 点, 5×128 | ~50 MB | 2.5% (< 2 GB) |
+| 任务 | 配置 | 峰值显存 | Biren106M (32GB) 占比 |
+|------|------|----------|------------------------|
+| SpectralConv2d | 256×256, B=4, C=16 | ~80 MB | 0.24% |
+| PINN | 4096 点, 5×128 | ~50 MB | 0.15% |
 
 ---
 

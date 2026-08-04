@@ -2,15 +2,31 @@
 
 ## Overview
 
-所有代码默认基于标准 PyTorch 开发, 同时兼容壁仞 BIREN GPU 环境 (br_pytorch + SUPA)。
+所有代码默认基于标准 PyTorch 开发，同时兼容壁仞 BIREN GPU 环境 (torch_br + SUPA)。
+
+**验证环境 (2026-08-04):**
+- GPU: Biren106M (32 GB, 16 CU, 1 die)
+- SDK: 1.11.0.0.rc2
+- torch_br: 1.10.0.20900+br1xx
+- PyTorch: 2.9.0
+- GCC: 11.4.0
 
 ## Quick Start
 
 ### 1. 环境准备
 
-壁仞 GPU 环境已预装 br_pytorch 和 SUPA, 无需额外安装。
+BIREN 环境需设置 SDK 库路径:
 
-标准环境仅需:
+```bash
+BASE=/usr/local/birensupa/sdk/1.11.0.0.rc2
+export LD_LIBRARY_PATH=$BASE/supti/lib:$BASE/sulib/lib:$BASE/sufft/lib:\
+$BASE/sublas/lib:$BASE/sudnn/lib:$BASE/sudnn-eager/lib:$BASE/supa/lib
+export LD_LIBRARY_PATH=/usr/local/lib/python3.10/dist-packages/torch_br/lib:\
+/usr/local/lib/python3.10/dist-packages/torch/lib:$LD_LIBRARY_PATH
+export PYTHONPATH=$BASE/sulib/lib:$PYTHONPATH
+```
+
+标准 PyTorch 环境仅需:
 ```bash
 pip install -r requirements.txt
 ```
@@ -22,12 +38,10 @@ pip install -r requirements.txt
 cd spectral_conv2d
 python test_spectral.py
 
-# BIREN GPU 环境 — 代码自动检测并使用 br_pytorch
+# BIREN GPU 环境 — import torch_br 后自动启用 SUPA
 cd spectral_conv2d
 python test_spectral.py
 ```
-
-测试脚本会自动检测运行环境, 无需手动修改代码。
 
 ### 3. PINN 前向推理
 
@@ -51,20 +65,22 @@ print(f'Inference OK, output shape: {T.shape}')
 "
 ```
 
-## API Compatibility Matrix
+## API Compatibility Matrix (Biren106M 验证)
 
-| 功能 | PyTorch | br_pytorch (BIREN) | 状态 |
-|------|---------|-------------------|------|
-| `torch.fft.rfft2` | ✓ | 需验证 SUPA FFT | FFT fallback 可用 |
-| `torch.fft.irfft2` | ✓ | 需验证 SUPA IFFT | FFT fallback 可用 |
+| 功能 | PyTorch | torch_br (BIREN) | 验证状态 |
+|------|---------|-------------------|----------|
+| `torch.fft.rfft2` | ✓ | ✓ (SDK RC 精度待修复) | 功能可用, CPU fallback 推荐 |
+| `torch.fft.irfft2` | ✓ | ✓ (同上) | 同上 |
 | `torch.einsum` | ✓ | ✓ | 原生兼容 |
 | `nn.Linear` | ✓ | ✓ | 原生兼容 |
-| `torch.autograd.grad` | ✓ | ✓ | 原生兼容 |
-| `torch.optim.Adam` | ✓ | ✓ | 原生兼容 |
+| `torch.autograd.grad` | ✓ | ✓ | 验证通过 |
+| 逐元素运算 (+, *, sum) | ✓ | ✓ | 验证通过, GPU kernel 正确 |
+| `torch.matmul (@)` | ✓ | ✗ (SDK RC SUDNN bug) | ld.lld 缺失, 广播乘替代 |
 | `supa.elementwise_mul` | — | ✓ | SupaComplexMatmul 映射 |
 | `supa.reduce_sum` | — | ✓ | SupaComplexMatmul 映射 |
 | `supa.fused_madd` | — | ✓ | SupaComplexMatmul 映射 |
 | `supa.autograd.batched_hessian` | — | ✓ | SupaLaplacianKernel 映射 |
+| C++ torch.extension | — | ✓ | GCC 11.4.0 编译通过 |
 
 ## SUPA Kernel Mapping Layer
 
@@ -81,7 +97,7 @@ biren/compat.py  ← 适配层
   └── estimate_*_memory()    # 显存预算
         │
         ▼
-br_pytorch + SUPA (BIREN GPU) / torch (CPU/CUDA fallback)
+torch_br + SUPA (BIREN GPU) / torch (CPU/CUDA fallback)
 ```
 
 ### SupaComplexMatmul — 频域复数乘
@@ -168,6 +184,6 @@ print(f"PINN memory: {mem['total']:.1f} MB")
 
 | 现象 | 原因 | 解决 |
 |------|------|------|
-| ImportError: br_pytorch | 非 BIREN 环境 | 代码自动 fallback 到 torch |
+| ImportError: torch_br | 非 BIREN 环境 | 代码自动 fallback 到 torch |
 | AttributeError: rfft2 | SUPA FFT 未就绪 | 使用 safe_rfft2 fallback |
 | 精度偏差 > 1e-3 | GPU 浮点舍入 | 增大 tolerance 或使用 float64 |

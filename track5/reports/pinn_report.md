@@ -162,7 +162,7 @@ $$\mathcal{L}_{BC} = \frac{1}{N_{bc}} \sum_{j=1}^{N_{bc}} \left|T_\theta(x_j, y_
 
 ### 关键算子
 
-| 操作 | PyTorch | SUPA/br_pytorch |
+| 操作 | PyTorch | SUPA/torch_br |
 |------|---------|-----------------|
 | 矩阵乘法 | Linear, matmul | GPU Tensor Core |
 | Laplacian 二阶导数 | LaplacianKernel (autograd.grad) | SUPA batched_hessian |

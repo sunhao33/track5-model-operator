@@ -3,9 +3,9 @@ torch>=2.0.0
 numpy>=1.24.0
 matplotlib>=3.7.0
 
-# BIREN GPU (壁仞GPU) environment — install when running on BIREN hardware
-# br_pytorch   # 壁仞 PyTorch 分支, 替换标准 torch
+# BIREN GPU (壁仞GPU) environment — pre-installed on BIREN hardware
+# torch_br     # 壁仞 PyTorch 插件 (extends torch with SUPA support)
 # supa         # 壁仞 SUPA 算子加速库
 
-# All code is compatible with both standard PyTorch (CPU/CUDA) and br_pytorch (BIREN GPU).
-# To run on BIREN GPU, replace `import torch` with `import br_pytorch as torch`.
+# All code is compatible with both standard PyTorch (CPU/CUDA) and torch_br (BIREN GPU).
+# On BIREN GPU, `import torch_br` extends torch with SUPA device support.

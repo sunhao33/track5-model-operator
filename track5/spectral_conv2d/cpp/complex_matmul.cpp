@@ -277,9 +277,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     m.def("backward_x_3d",       &complex_matmul_3d_backward_x);
     m.def("backward_w_3d",       &complex_matmul_3d_backward_w);
 
-    py::class_<ComplexMatmul2dCpp>(m, "ComplexMatmul2dCpp")
-        .def_static("apply", &ComplexMatmul2dCpp::apply);
-
-    py::class_<ComplexMatmul3dCpp>(m, "ComplexMatmul3dCpp")
-        .def_static("apply", &ComplexMatmul3dCpp::apply);
+    // torch::autograd::Function subclasses registered above
+    // (ComplexMatmul2dCpp, ComplexMatmul3dCpp) are NOT bound via pybind11.
+    // The Python wrapper (complex_matmul_wrapper.py) provides torch.autograd.Function
+    // integration using the standalone forward_2d/backward_x_2d/etc. functions above.
 }
