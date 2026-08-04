@@ -167,9 +167,9 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 ## 🖼️ PINN Visualization
 
 <p align="center">
-  <img src="pinn/temperature_field.png" width="32%" alt="Temperature Field">
-  <img src="pinn/temperature_profiles.png" width="32%" alt="Temperature Profiles">
-  <img src="pinn/training_curves.png" width="32%" alt="Training Curves">
+  <img src="track5/pinn/temperature_field.png" width="32%" alt="Temperature Field">
+  <img src="track5/pinn/temperature_profiles.png" width="32%" alt="Temperature Profiles">
+  <img src="track5/pinn/summary_card.png" width="32%" alt="Summary Card">
 </p>
 
 ---
