@@ -156,7 +156,7 @@ print(f'Inference OK: {T.shape}')
 
 1. **模块化设计：** 算子、模型、训练、可视化各自独立模块
 2. **可复现性：** 固定随机种子，提供解析解验证
-3. **GPU 适配：** 提供 PyTorch → torch_br 的完整映射表和适配层代码；SUPA kernel 在可用时真实调用 SUPA API (elementwise_mul / reduce_sum / fused_madd)，不可用时自动 fallback
+3. **GPU 适配：** 提供 PyTorch → torch_br 的完整映射表和适配层代码；SUPA kernel 在可用时真实调用 SUPA API (elementwise_mul / reduce_sum / batched_hessian)，不可用时自动 fallback
 4. **多 kernel 注入：** SpectralConv2d/3d 支持 `kernel='python'|'supa'|'cpp'` 三后端切换
 5. **自动调优：** `tune.py` 对 modes/batch/resolution/kernel 四维网格搜索，支持 BIREN/CUDA/CPU，输出最优配置 + kernel 后端对比
 6. **反向传播优化：** `ctx.needs_input_grad` 跳过冻结权重的无用 dw 计算 (~40% 反向节省)
