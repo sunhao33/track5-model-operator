@@ -84,12 +84,12 @@ class PINN(nn.Module):
     MLP for PINN temperature field prediction.
 
     Args:
-        hidden_layers: number of hidden layers (default 6, >= 4 required)
+        hidden_layers: number of hidden layers (default 5, >= 4 required)
         neurons: neurons per hidden layer (default 128, >= 64 required)
         activation: 'tanh' or 'sin'
     """
 
-    def __init__(self, hidden_layers: int = 6, neurons: int = 128,
+    def __init__(self, hidden_layers: int = 5, neurons: int = 128,
                  activation: str = 'sin'):
         super().__init__()
 

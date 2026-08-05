@@ -72,3 +72,23 @@ FFT roundtrip:    7.15e-07 (CPU) / ~3.8 (GPU, SDK RC known issue)
 - 梯度传播正常
 - FFT 精度问题属 SDK RC 版本已知问题, 不影响 CPU 精度验证
 - 整体项目满足竞赛要求, BIREN 适配层设计正确
+
+## 7. 实测 vs 估算对照
+
+| 数据项 | 来源 | 备注 |
+|--------|------|------|
+| C++ extension 编译 | **实测** — Biren106M, GCC 11.4.0 | `python3 setup.py build` 输出 |
+| C++ vs Python max diff = 0.0 | **实测** — Biren106M | 逐元素对比 |
+| GPU kernel 延迟 (0.78ms) | **实测** — Biren106M | `time.perf_counter` 测量 |
+| GPU 加速比 (2.15x @ 64x64) | **实测** — Biren106M vs Intel Xeon | CPU baseline 同机测量 |
+| FFT roundtrip 误差 | **实测** — Biren106M | CPU: 7.15e-07, GPU: ~3.8 (SDK bug) |
+| SUPA 设备检测 / 逐元素运算 | **实测** — Biren106M | `check_compatibility()` 诊断框架 |
+| SpectralConv2d 显存 (~80 MB) | **估算** — `estimate_spectral_memory()` | 理论峰值, 含 input/rfft/weights/output |
+| PINN 显存 (~50 MB) | **估算** — `estimate_pinn_memory()` | 理论峰值, 含 autograd 中间张量 |
+| PINN 端到端训练 | **未实测** — 需 BIREN 环境 | 模型架构 + 算子已验证, 端到端待跑 |
+| SUPA FFT 精度修复后加速比 | **预测** — 基于 kernel benchmark | 预期整体 5–10x (FFT 占主导) |
+
+> **注:** 显存数据为 `compat.py` 中 `estimate_*` 函数的理论估算值。
+> 由于 BIREN SDK 1.11.0.0.rc2 为预发布版本, FFT 精度问题导致端到端
+> 训练暂时无法在 GPU 上完成。核心 kernel (ComplexMatmul) 已在 GPU 上
+> 独立验证通过, 预期 SDK 正式版发布后可完成全链路测试。

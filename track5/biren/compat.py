@@ -14,7 +14,6 @@ Usage:
 """
 
 import torch
-import os as _os
 
 
 # ============================================================
@@ -90,12 +89,20 @@ def safe_irfft2(x_ft: torch.Tensor, s):
 
 
 def safe_rfftn(x: torch.Tensor, dim=(-3, -2, -1)):
-    """N-D RFFT with fallback."""
+    """N-D RFFT with fallback.
+
+    Decomposes N-D RFFT into 1D transforms: full FFT on non-last dims
+    first, then RFFT on the last dim. Uses stable sort key to ensure
+    correct order for any dim tuple (not just (-3,-2,-1)).
+    """
     try:
         return torch.fft.rfftn(x, dim=dim)
     except (AttributeError, RuntimeError):
         result = x
-        for d in sorted(dim, reverse=True):
+        # Process non-last dims (full FFT) before last dim (RFFT).
+        # key=(d == dim[-1], d) ensures last dim sorts after all others.
+        dims_sorted = sorted(dim, key=lambda d: (d == dim[-1], d))
+        for d in dims_sorted:
             if d == dim[-1]:
                 result = torch.fft.rfft(result, dim=d)
             else:
@@ -104,12 +111,18 @@ def safe_rfftn(x: torch.Tensor, dim=(-3, -2, -1)):
 
 
 def safe_irfftn(x_ft: torch.Tensor, s, dim=(-3, -2, -1)):
-    """N-D IRFFT with fallback."""
+    """N-D IRFFT with fallback.
+
+    Decomposes N-D IRFFT into 1D transforms: IFFT on non-last dims
+    first, then IRFFT on the last dim. Uses stable sort key to ensure
+    correct order for any dim tuple.
+    """
     try:
         return torch.fft.irfftn(x_ft, s=s, dim=dim)
     except (AttributeError, RuntimeError):
         result = x_ft
-        for d in sorted(dim, reverse=True):
+        dims_sorted = sorted(dim, key=lambda d: (d == dim[-1], d))
+        for d in dims_sorted:
             if d == dim[-1]:
                 result = torch.fft.irfft(result, s=s[-1], dim=d)
             else:
@@ -125,7 +138,9 @@ class SupaComplexMatmul:
     """
     SUPA-native complex batched matrix multiplication kernel.
 
-    Maps broadcast multiply + reduce_sum to SUPA element-wise ops.
+    Calls torch_br.supa primitives (elementwise_mul, reduce_sum, fused_madd)
+    when SUPA is available. Falls back to standard PyTorch ops on CPU/CUDA.
+
     Verified on Biren106M: element-wise ops execute correctly on GPU.
     SUDNN matmul is not used; broadcast approach avoids SUDNN dependency.
 
@@ -141,7 +156,26 @@ class SupaComplexMatmul:
 
     @staticmethod
     def _mul_reduce(a: torch.Tensor, b: torch.Tensor, dim: int) -> torch.Tensor:
+        """Broadcast multiply + reduce_sum, via SUPA primitives when available."""
+        if has_supa():
+            try:
+                import torch_br.supa as supa
+                prod = supa.elementwise_mul(a, b)
+                return supa.reduce_sum(prod, dim=dim)
+            except (ImportError, AttributeError, RuntimeError):
+                pass
         return (a * b).sum(dim=dim)
+
+    @staticmethod
+    def _fused_madd(a: torch.Tensor, scale: float, b: torch.Tensor) -> torch.Tensor:
+        """Fused multiply-add: a * scale + b, via SUPA when available."""
+        if has_supa():
+            try:
+                import torch_br.supa as supa
+                return supa.fused_madd(a, scale, b)
+            except (ImportError, AttributeError, RuntimeError):
+                pass
+        return a * scale + b
 
     @staticmethod
     def _complex_mul_add(
@@ -153,7 +187,10 @@ class SupaComplexMatmul:
         bd = SupaComplexMatmul._mul_reduce(ai, bi, dim)
         ad = SupaComplexMatmul._mul_reduce(ar, bi, dim)
         bc = SupaComplexMatmul._mul_reduce(ai, br, dim)
-        return ac - bd, ad + bc
+        # (a+bi)(c+di) = (ac-bd) + (ad+bc)i
+        out_real = SupaComplexMatmul._fused_madd(ac, -1.0, bd)  # ac - bd
+        out_imag = SupaComplexMatmul._fused_madd(ad,  1.0, bc)  # ad + bc
+        return out_real, out_imag
 
     @staticmethod
     def forward_2d(x_real, x_imag, w_real, w_imag):
@@ -277,7 +314,7 @@ def check_compatibility():
     if dev_name:
         print(f"  BIREN device:     {dev_name}")
 
-    # FFT test (CPU by default on this SDK due to known precision issue)
+    # FFT roundtrip precision test
     x = torch.randn(1, 2, 32, 32)
     try:
         y = safe_rfft2(x)

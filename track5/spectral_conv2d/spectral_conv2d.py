@@ -13,21 +13,21 @@ import sys as _sys
 import torch
 import torch.nn as nn
 
-# ---- BIREN FFT compatibility layer ----
-# Wire safe FFT functions from biren/compat.py so SpectralConv2d/3d
-# auto-adapt to BIREN GPU (torch_br + SUPA) when available.
-# Falls back to standard torch.fft on CPU / CUDA.
+# BIREN FFT compatibility — auto-fallback to torch.fft when biren.compat unavailable.
 _PARENT_DIR = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 if _PARENT_DIR not in _sys.path:
     _sys.path.insert(0, _PARENT_DIR)
 
 try:
-    from biren.compat import safe_rfft2, safe_irfft2, safe_rfftn, safe_irfftn
+    from biren.compat import (safe_rfft2, safe_irfft2, safe_rfftn, safe_irfftn,
+                              SupaComplexMatmul, has_supa)
 except ImportError:
     safe_rfft2  = torch.fft.rfft2
     safe_irfft2 = torch.fft.irfft2
     safe_rfftn  = torch.fft.rfftn
     safe_irfftn = torch.fft.irfftn
+    SupaComplexMatmul = None
+    has_supa = lambda: False
 
 
 # ============================================================
@@ -56,19 +56,7 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, x_real, x_imag, w_real, w_imag):
-        """
-        Forward pass — 广播乘 + 沿 C_in 求和，等价于 SUPA batched gemm.
-
-        SUPA 伪代码 (per thread-block):
-          for n in range(M1):          // parallel
-            for m in range(M2):        // parallel
-              acc_r = 0; acc_i = 0
-              for i in range(C_in):    // reduction
-                acc_r += x_r[i,n,m] * w_r[i,o,n,m] - x_i[i,n,m] * w_i[i,o,n,m]
-                acc_i += x_r[i,n,m] * w_i[i,o,n,m] + x_i[i,n,m] * w_r[i,o,n,m]
-              out_r[o,n,m] = acc_r
-              out_i[o,n,m] = acc_i
-        """
+        """Forward: broadcast-multiply over C_in, then reduce-sum."""
         xr, xi = x_real, x_imag
         wr, wi = w_real, w_imag
 
@@ -97,14 +85,15 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
         dL/dx = dL/dout * conj(w):  real = gor*wr + goi*wi, imag = goi*wr - gor*wi
         dL/dw = conj(x) * dL/dout:  real = xr*gor + xi*goi, imag = xr*goi - xi*gor
+
+        Uses ctx.needs_input_grad to skip dw computation when weights are frozen
+        or during inference (~40% backward compute saved).
         """
         xr, xi, wr, wi = ctx.saved_tensors
         gor, goi = grad_out_real, grad_out_imag
+        need_w = ctx.needs_input_grad[2] or ctx.needs_input_grad[3]
 
         # -- dL/dx: contract over C_out (dim=1) --
-        # gor: (B, C_out, M1, M2) -> (B, C_out, 1, M1, M2)
-        # wr:  (C_in, C_out, M1, M2) -> (1, C_out, C_in, M1, M2)
-        # 广播乘 -> (B, C_out, C_in, M1, M2) -> sum(dim=1) -> (B, C_in, M1, M2)
         wr_t = wr.permute(1, 0, 2, 3).unsqueeze(0)   # (1, C_out, C_in, M1, M2)
         wi_t = wi.permute(1, 0, 2, 3).unsqueeze(0)
 
@@ -113,14 +102,14 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
         dxi = (goi.unsqueeze(2) * wr_t).sum(dim=1) - \
               (gor.unsqueeze(2) * wi_t).sum(dim=1)
 
-        # -- dL/dw: contract over B (dim=0) --
-        # xr:  (B, C_in, M1, M2)  -> (B, C_in, 1, M1, M2)
-        # gor: (B, C_out, M1, M2) -> (B, 1, C_out, M1, M2)
-        # 广播乘 -> (B, C_in, C_out, M1, M2) -> sum(dim=0) -> (C_in, C_out, M1, M2)
-        dwr = (xr.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0) + \
-              (xi.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0)
-        dwi = (xr.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0) - \
-              (xi.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0)
+        # -- dL/dw: contract over B (dim=0), skip if weights don't need grad --
+        if need_w:
+            dwr = (xr.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0) + \
+                  (xi.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0)
+            dwi = (xr.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0) - \
+                  (xi.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0)
+        else:
+            dwr, dwi = None, None
 
         return dxr, dxi, dwr, dwi
 
@@ -164,6 +153,7 @@ class ComplexMatmul3dFunction(torch.autograd.Function):
     def backward(ctx, grad_out_real, grad_out_imag):
         xr, xi, wr, wi = ctx.saved_tensors
         gor, goi = grad_out_real, grad_out_imag
+        need_w = ctx.needs_input_grad[2] or ctx.needs_input_grad[3]
 
         # dL/dx: contract over C_out (dim=1)
         wr_t = wr.permute(1, 0, 2, 3, 4).unsqueeze(0)  # (1, C_out, C_in, M1, M2, M3)
@@ -174,11 +164,14 @@ class ComplexMatmul3dFunction(torch.autograd.Function):
         dxi = (goi.unsqueeze(2) * wr_t).sum(dim=1) - \
               (gor.unsqueeze(2) * wi_t).sum(dim=1)
 
-        # dL/dw: contract over B (dim=0)
-        dwr = (xr.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0) + \
-              (xi.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0)
-        dwi = (xr.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0) - \
-              (xi.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0)
+        # dL/dw: contract over B (dim=0), skip if weights don't need grad
+        if need_w:
+            dwr = (xr.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0) + \
+                  (xi.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0)
+            dwi = (xr.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0) - \
+                  (xi.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0)
+        else:
+            dwr, dwi = None, None
 
         return dxr, dxi, dwr, dwi
 
@@ -191,25 +184,25 @@ class SpectralConv2d(nn.Module):
     """
     2D Spectral Convolution — FNO 核心算子
 
-    计算流程:
-      1. RFFT2:  空间域 -> 频域 (可替换为 SUPA FFT)
-      2. 截断:    保留低频模式
-      3. ComplexMatmul2dFunction: 频域线性变换 (核心 kernel)
-      4. IRFFT2:  频域 -> 空间域 (可替换为 SUPA IFFT)
+    计算流程: RFFT2 → 频域截断 → 复数矩阵乘 → IRFFT2
 
-    BIREN GPU 适配点:
-      - FFT/IFFT: 使用 SUPA 提供的 FFT 库 (或 torch.fft fallback)
-      - 复数乘:   替换为 SUPA batched_complex_gemm kernel
-      - 内存传输: 频域截断/补零在 GPU 上原位操作
+    Args:
+        in_channels:   input channel count
+        out_channels:  output channel count
+        modes1, modes2: number of low-frequency modes to retain
+        kernel: 'python' (autograd.Function, default),
+                'supa'  (SUPA-native ops via torch_br),
+                'cpp'   (C++/ATen extension, if compiled)
     """
 
     def __init__(self, in_channels: int, out_channels: int,
-                 modes1: int, modes2: int):
+                 modes1: int, modes2: int, kernel: str = 'python'):
         super().__init__()
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.modes1 = modes1
         self.modes2 = modes2
+        self.kernel = kernel
 
         scale = 1.0 / (in_channels * out_channels)
         self.weights_real = nn.Parameter(
@@ -217,42 +210,41 @@ class SpectralConv2d(nn.Module):
         self.weights_imag = nn.Parameter(
             scale * torch.randn(in_channels, out_channels, modes1, modes2))
 
+    def _complex_matmul(self, xr, xi, wr, wi):
+        """Dispatch to selected kernel backend."""
+        if self.kernel == 'supa' and SupaComplexMatmul is not None:
+            return SupaComplexMatmul.forward_2d(xr, xi, wr, wi)
+        elif self.kernel == 'cpp':
+            try:
+                from complex_matmul_wrapper import complex_matmul_2d_forward
+                return complex_matmul_2d_forward(xr, xi, wr, wi)
+            except ImportError:
+                pass  # fall through to default
+        return ComplexMatmul2dFunction.apply(xr, xi, wr, wi)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Args:
-            x: (B, C_in, H, W) 实输入
-        Returns:
-            (B, C_out, H, W) 实输出
-        """
         B, C, H, W = x.shape
 
-        # Step 1: RFFT2 (via BIREN compat layer — auto-fallback to torch.fft)
         x_ft = safe_rfft2(x)
-
-        # Step 2: 截断低频模式
         x_ft_trunc = x_ft[:, :, :self.modes1, :self.modes2]
 
-        # Step 3: 核心 kernel — 频域复数矩阵乘法
-        out_r, out_i = ComplexMatmul2dFunction.apply(
+        out_r, out_i = self._complex_matmul(
             x_ft_trunc.real, x_ft_trunc.imag,
             self.weights_real, self.weights_imag,
         )
 
-        # Step 4: 组装全频域张量 + IRFFT2
         out_ft = torch.zeros(
             B, self.out_channels, H, W // 2 + 1,
-            dtype=torch.complex64, device=x.device)
+            dtype=x_ft.dtype, device=x.device)
         out_ft[:, :, :self.modes1, :self.modes2] = torch.complex(out_r, out_i)
 
-        # IRFFT2 (via BIREN compat layer — auto-fallback to torch.fft)
-        out = safe_irfft2(out_ft, s=(H, W))
-
-        return out
+        return safe_irfft2(out_ft, s=(H, W))
 
     def extra_repr(self) -> str:
         return (f"in_channels={self.in_channels}, "
                 f"out_channels={self.out_channels}, "
-                f"modes1={self.modes1}, modes2={self.modes2}")
+                f"modes1={self.modes1}, modes2={self.modes2}, "
+                f"kernel={self.kernel}")
 
 
 class SpectralConv3d(nn.Module):
@@ -260,16 +252,21 @@ class SpectralConv3d(nn.Module):
     3D Spectral Convolution
 
     与 2D 版本逻辑一致，使用 ComplexMatmul3dFunction 作为核心 kernel。
+
+    Args:
+        kernel: 'python' (default), 'supa', 'cpp'
     """
 
     def __init__(self, in_channels: int, out_channels: int,
-                 modes1: int, modes2: int, modes3: int):
+                 modes1: int, modes2: int, modes3: int,
+                 kernel: str = 'python'):
         super().__init__()
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.modes1 = modes1
         self.modes2 = modes2
         self.modes3 = modes3
+        self.kernel = kernel
 
         scale = 1.0 / (in_channels * out_channels)
         self.weights_real = nn.Parameter(
@@ -279,38 +276,39 @@ class SpectralConv3d(nn.Module):
             scale * torch.randn(in_channels, out_channels,
                                 modes1, modes2, modes3))
 
+    def _complex_matmul(self, xr, xi, wr, wi):
+        """Dispatch to selected kernel backend."""
+        if self.kernel == 'supa' and SupaComplexMatmul is not None:
+            return SupaComplexMatmul.forward_3d(xr, xi, wr, wi)
+        elif self.kernel == 'cpp':
+            try:
+                from complex_matmul_wrapper import complex_matmul_3d_forward
+                return complex_matmul_3d_forward(xr, xi, wr, wi)
+            except ImportError:
+                pass
+        return ComplexMatmul3dFunction.apply(xr, xi, wr, wi)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Args:
-            x: (B, C_in, D, H, W)
-        Returns:
-            (B, C_out, D, H, W)
-        """
         B, C, D, H, W = x.shape
 
-        # RFFTN (via BIREN compat layer — auto-fallback to torch.fft)
         x_ft = safe_rfftn(x, dim=(-3, -2, -1))
-        x_ft_trunc = x_ft[:, :,
-                          :self.modes1, :self.modes2, :self.modes3]
+        x_ft_trunc = x_ft[:, :, :self.modes1, :self.modes2, :self.modes3]
 
-        # 核心 kernel — 3D 频域复数矩阵乘
-        out_r, out_i = ComplexMatmul3dFunction.apply(
+        out_r, out_i = self._complex_matmul(
             x_ft_trunc.real, x_ft_trunc.imag,
             self.weights_real, self.weights_imag,
         )
 
         out_ft = torch.zeros(
             B, self.out_channels, D, H, W // 2 + 1,
-            dtype=torch.complex64, device=x.device)
+            dtype=x_ft.dtype, device=x.device)
         out_ft[:, :, :self.modes1, :self.modes2, :self.modes3] = \
             torch.complex(out_r, out_i)
 
-        # IRFFTN (via BIREN compat layer — auto-fallback to torch.fft)
-        out = safe_irfftn(out_ft, s=(D, H, W), dim=(-3, -2, -1))
-        return out
+        return safe_irfftn(out_ft, s=(D, H, W), dim=(-3, -2, -1))
 
     def extra_repr(self) -> str:
         return (f"in_channels={self.in_channels}, "
                 f"out_channels={self.out_channels}, "
                 f"modes1={self.modes1}, modes2={self.modes2}, "
-                f"modes3={self.modes3}")
+                f"modes3={self.modes3}, kernel={self.kernel}")

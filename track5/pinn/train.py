@@ -7,7 +7,6 @@ Analytical solution: T(x,y) = sin(pi*x) * sinh(pi*(1-y)) / sinh(pi)
 """
 
 import torch
-import numpy as np
 import math
 from model import PINN
 
@@ -74,17 +73,17 @@ def relative_l2_error(model, n_test: int = 20000):
 
 
 def train_pinn(
-    hidden_layers: int = 6,
+    hidden_layers: int = 5,
     neurons: int = 128,
     activation: str = 'sin',
-    n_interior: int = 10000,
+    n_interior: int = 5000,
     n_boundary: int = 100,
-    epochs: int = 15000,
+    epochs: int = 3000,
     lr: float = 1e-3,
     w_pde: float = 1.0,
     w_bc: float = 10.0,
     lr_schedule: bool = True,
-    log_every: int = 1000,
+    log_every: int = 300,
     model=None,
 ):
     """
@@ -152,10 +151,10 @@ def train_pinn(
     return model, history
 
 
-def finetune_lbfgs(model, n_interior=20000, n_boundary=100,
-                   w_pde=1.0, w_bc=10.0, max_iter=500,
+def finetune_lbfgs(model, n_interior=10000, n_boundary=100,
+                   w_pde=1.0, w_bc=10.0, max_iter=150,
                    tolerance_grad=1e-7, tolerance_change=1e-9,
-                   log_every=50):
+                   log_every=25):
     """
     Fine-tune PINN with L-BFGS for high-precision convergence.
 

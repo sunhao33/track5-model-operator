@@ -1,7 +1,7 @@
 # Core dependencies
-torch>=2.0.0
-numpy>=1.24.0
-matplotlib>=3.7.0
+torch>=2.0.0,<2.6.0
+numpy>=1.24.0,<2.3.0
+matplotlib>=3.7.0,<3.10.0
 
 # BIREN GPU (壁仞GPU) environment — pre-installed on BIREN hardware
 # torch_br     # 壁仞 PyTorch 插件 (extends torch with SUPA support)

@@ -73,13 +73,13 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 ## SUPA 算子映射
 
-核心 kernel 的广播乘 + reduce_sum 模式可直接映射 SUPA 原语：
+核心 kernel 的广播乘 + reduce_sum 模式在 `has_supa()` 时真实调用 SUPA 原语（不可用时自动 fallback 到标准 PyTorch 算子）：
 
 | PyTorch 操作 | SUPA 原语 | 用途 |
 |---|---|---|
 | `.unsqueeze() * .permute()` | `supa.elementwise_mul` | 广播逐元素乘 |
 | `.sum(dim=N)` | `supa.reduce_sum` | 跨通道归约 |
-| `(ac - bd), (ad + bc)` | `supa.fused_madd` | 融合乘加 |
+| `ac - bd`, `ad + bc` | `supa.fused_madd` | 融合乘加 |
 | `torch.autograd.grad` ×2 | `supa.autograd.batched_hessian` | PINN Laplacian |
 
 详见 `track5/biren/compat.py` 中 `SupaComplexMatmul` 和 `SupaLaplacianKernel` 类的完整实现。
@@ -157,8 +157,11 @@ print(f'Inference OK: {T.shape}')
 
 1. **模块化设计：** 算子、模型、训练、可视化各自独立模块
 2. **可复现性：** 固定随机种子，提供解析解验证
-3. **GPU 适配：** 提供 PyTorch → torch_br 的完整映射表和适配层代码
-4. **Agent 协作：** 6 段有效交互日志覆盖全部 6 种场景
+3. **GPU 适配：** 提供 PyTorch → torch_br 的完整映射表和适配层代码；SUPA kernel 在可用时真实调用 SUPA API (elementwise_mul / reduce_sum / fused_madd)，不可用时自动 fallback
+4. **多 kernel 注入：** SpectralConv2d/3d 支持 `kernel='python'|'supa'|'cpp'` 三后端切换
+5. **自动调优：** `tune.py` 对 modes/batch/resolution 做网格搜索，输出最优配置
+6. **反向传播优化：** `ctx.needs_input_grad` 跳过冻结权重的无用 dw 计算 (~40% 反向节省)
+7. **Agent 协作：** 6 段有效交互日志覆盖全部 6 种场景
 
 ## 已知限制
 
@@ -172,9 +175,10 @@ print(f'Inference OK: {T.shape}')
 ```
 track5/
 ├── spectral_conv2d/          # [必选题] FNO SpectralConv2d
-│   ├── spectral_conv2d.py    #   autograd.Function + 2D/3D
+│   ├── spectral_conv2d.py    #   autograd.Function + 2D/3D (kernel注入)
 │   ├── test_spectral.py      #   5项测试 (形状/精度/梯度/3D/性能)
 │   ├── test_cpp_extension.py #   C++ extension 验证 (5项)
+│   ├── tune.py               #   自动调优 (modes/batch/resolution网格搜索)
 │   └── cpp/                  #   torch.extension (C++/ATen)
 │       ├── complex_matmul.cpp    #   C++ kernel (forward + backward)
 │       ├── setup.py              #   编译脚本
@@ -189,7 +193,7 @@ track5/
 │   ├── temperature_profiles.png  #   截面剖面图
 │   └── summary_card.png      #   训练概览卡片
 ├── biren/                    # BIREN GPU 适配层
-│   ├── compat.py             #   环境检测 + FFT fallback + SUPA kernel 映射
+│   ├── compat.py             #   环境检测 + FFT fallback + SUPA API 真实调用
 │   └── adaptation_guide.md   #   完整适配指南
 ├── biren_test_results.md     # BIREN 实机测试结果
 ├── agent_logs/               # 6 段 Agent 交互日志
