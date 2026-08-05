@@ -4,7 +4,7 @@ description: >
   面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
   必选题：2D/3D 频域截断 + torch.autograd.Function + torch.extension (C++/ATen)
   复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum/fused_madd，
-  相对误差 0.0，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
+  相对误差 1.16e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
   LaplacianKernel + Adam/L-BFGS 两阶段训练，相对 L2 误差 0.160%。含 BIREN 适配层
   （环境检测、FFT fallback、显存预算）与 6 段 Agent 开发日志。
 version: 1.0.0
@@ -50,9 +50,9 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 | 指标 | 目标 | 实际 | 状态 |
 |------|------|------|------|
-| SpectralConv2d 相对误差 | ≤ 1e-4 | **0.0** | 通过 |
+| SpectralConv2d 相对误差 | ≤ 1e-4 | **1.16e-07** | 通过 |
 | SpectralConv3d 前向形状 | — | 正确 | 通过 |
-| 梯度反向传播 | — | 与参考 max diff = 0.0 | 通过 |
+| 梯度反向传播 | — | gradcheck 通过 (atol=1e-4) | 通过 |
 | PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
 | C++ extension 编译 | — | Biren106M 环境通过 | 通过 |
 | BIREN GPU kernel | — | 2.15x 加速 (64x64) | 通过 |
@@ -117,7 +117,7 @@ cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
-预期输出：5 项测试全部 PASS，相对误差 0.0，梯度 max diff = 0.0。
+预期输出：5 项测试全部 PASS，相对误差 1.16e-07，gradcheck 通过。
 
 ### 3. PINN 训练 + 可视化
 

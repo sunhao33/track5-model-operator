@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/PyTorch-2.0+-ee4c2c?logo=pytorch&logoColor=white" alt="PyTorch">
   <img src="https://img.shields.io/badge/BIREN_GPU-Compatible-6c5ce7" alt="BIREN GPU">
   <img src="https://img.shields.io/badge/PINN_L2_Error-0.16%25-success" alt="PINN L2">
-  <img src="https://img.shields.io/badge/Spectral_Error-0.0-success" alt="Spectral Error">
+  <img src="https://img.shields.io/badge/Spectral_Error-1.16e--07-success" alt="Spectral Error">
   <img src="https://img.shields.io/badge/Agent_Logs-6-important" alt="Agent Logs">
 </p>
 
@@ -24,7 +24,7 @@
 
 ### 🎯 核心亮点
 
-- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **0.0**
+- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.16e-07**
 - **PINN 热传导:** SIREN-style sin 激活 + Adam + L-BFGS，相对 L2 误差 **0.160%**
 - **BIREN GPU 适配:** compat.py 自动检测环境 + FFT fallback，显存 < 80 MB
 - **Agent 协作:** 6 段交互日志，覆盖 6 种开发场景
@@ -39,7 +39,13 @@ track5/
 ├── requirements.txt               # 依赖
 ├── spectral_conv2d/               # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py         #   核心实现: autograd.Function + 2D/3D
-│   └── test_spectral.py           #   5项测试: 形状/精度/梯度/3D/性能
+│   ├── test_spectral.py           #   5项测试: 形状/精度/梯度/3D/性能
+│   ├── test_cpp_extension.py      #   C++ extension 验证
+│   ├── tune.py                    #   自动调优 (modes/batch网格搜索)
+│   └── cpp/                       #   torch.extension (C++/ATen)
+│       ├── complex_matmul.cpp
+│       ├── setup.py
+│       └── complex_matmul_wrapper.py
 ├── pinn/                          # [进阶题A] PINN 热传导
 │   ├── model.py                   #   MLP + LaplacianKernel (autograd.grad)
 │   ├── train.py                   #   Adam + L-BFGS + 解析解 + 误差计算
@@ -47,8 +53,9 @@ track5/
 │   ├── run_pinn.py                #   一键训练入口
 │   └── pinn_model.pt              #   预训练权重 (L2=0.160%)
 ├── biren/                         # BIREN GPU 适配层
-│   ├── compat.py                  #   环境检测 + FFT fallback
+│   ├── compat.py                  #   环境检测 + FFT fallback + SUPA 原语
 │   └── adaptation_guide.md        #   完整适配指南
+├── biren_test_results.md          # BIREN 实机测试结果
 ├── agent_logs/                    # 6 段 Agent 交互日志
 │   ├── 01_operator_design.md      #   算子 kernel 设计
 │   ├── 02_debugging.md            #   算子调试 (广播维度对齐)
@@ -188,7 +195,7 @@ x_ft = safe_rfft2(x)           # try rfft2, fallback to rfft+fft
 x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 ```
 
-核心 kernel 的广播乘 + reduce_sum 模式可直接映射 SUPA 原语：
+核心 kernel 在 BIREN 环境通过 `torch_br.supa` API 真实调用 SUPA 原语（不可用时自动 fallback 到 PyTorch 算子）：
 - `.unsqueeze() * .permute()` → SUPA element-wise mul
 - `.sum(dim=2)` → SUPA reduce_sum
 - `ac - bd` / `ad + bc` → SUPA fused multiply-add
