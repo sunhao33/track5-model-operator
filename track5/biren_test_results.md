@@ -226,7 +226,7 @@ for size in [64, 128, 256]:
 | FFT roundtrip 误差 (CPU) | **实测** — Biren106M | 5.96e-07 (1D fallback), 原生 rfft2 ≈ 3.8 (SDK bug) |
 | SpectralConv2d 显存 (~10.5 MB) | **估算** — `estimate_spectral_memory()` | 理论峰值, 含 input/rfft/weights/output 中间张量 |
 | PINN 显存 (~50 MB) | **估算** — `estimate_pinn_memory()` | 理论峰值, 含 autograd 中间张量 |
-| PINN 端到端训练 | **未实测** | 模型 + Laplacian kernel 已验证, 端到端受限于 FFT 精度 |
+| PINN 端到端训练 | **CPU 实测** (training.log: L2=0.160%, ~3h) | BIREN 端到端待 FFT 精度修复后验证 |
 | SUPA FFT 修复后预期加速 | **预测** | FFT 占 pipeline 60-70%, 修复后预期整体 5–10× |
 
 ### 已验证功能
@@ -241,7 +241,7 @@ for size in [64, 128, 256]:
 | C++ extension 编译与加载 | ✓ | GCC 11.4.0, 6 kernel 函数 |
 | FFT (rfft2/irfft2) on SUPA | △ | 功能可用, 精度待 SDK 修复 (1D fallback 绕过) |
 | SUDNN matmul | ✗ | ld.lld 缺失, SDK RC 已知问题 |
-| PINN Laplacian on SUPA | △ | `SupaLaplacianKernel` 实现完成, 端到端待 FFT 修复 |
+| PINN Laplacian on SUPA | △ | `SupaLaplacianKernel` 实现完成, BIREN 端到端待 FFT 修复; CPU 实测 L2=0.160% (training.log) |
 
 ### 结论
 

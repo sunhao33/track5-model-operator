@@ -1,8 +1,8 @@
 """
 Auto-tune SpectralConv2d parameters for optimal throughput.
 
-Grid search over modes, batch size, and resolution.
-Reports forward/backward latency and peak memory per configuration.
+Grid search over modes, batch size, resolution, and kernel backend.
+Supports BIREN (supa), CUDA, and CPU. Reports latency per config.
 Usage: python tune.py
 """
 
@@ -14,30 +14,67 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from spectral_conv2d import SpectralConv2d
 
+# Detect available device and backends
+def _detect_device():
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+        from biren.compat import get_device, has_supa
+        dev = get_device()
+    except ImportError:
+        dev = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
+    return dev
+
+DEVICE = _detect_device()
+
+
+def _detect_kernels():
+    kernels = ['python']
+    try:
+        import torch_br.supa as supa
+        if supa.is_available():
+            kernels.append('supa')
+    except ImportError:
+        pass
+    try:
+        from complex_matmul_wrapper import complex_matmul_2d_forward
+        kernels.append('cpp')
+    except ImportError:
+        pass
+    return kernels
+
 
 def measure(model, x, warmup=5, repeats=20):
     """Measure forward + backward latency (ms)."""
-    # Warmup
     for _ in range(warmup):
         y = model(x)
-        loss = y.sum()
-        loss.backward()
+        y.sum().backward()
 
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
+    if DEVICE.type in ('cuda', 'supa'):
+        if DEVICE.type == 'cuda':
+            torch.cuda.synchronize()
+        # SUPA: synchronize via torch_br if available
+        try:
+            import torch_br.supa as supa
+            supa.synchronize()
+        except Exception:
+            pass
 
     t0 = time.perf_counter()
     for _ in range(repeats):
         y = model(x)
-        loss = y.sum()
-        loss.backward()
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    elapsed = (time.perf_counter() - t0) / repeats * 1000  # ms
+        y.sum().backward()
+    if DEVICE.type in ('cuda', 'supa'):
+        if DEVICE.type == 'cuda':
+            torch.cuda.synchronize()
+        try:
+            import torch_br.supa as supa
+            supa.synchronize()
+        except Exception:
+            pass
+    elapsed = (time.perf_counter() - t0) / repeats * 1000
 
-    # Peak memory (CUDA only; CPU reports 0)
     mem_mb = 0
-    if torch.cuda.is_available():
+    if DEVICE.type == 'cuda':
         mem_mb = torch.cuda.max_memory_allocated() / (1024 * 1024)
         torch.cuda.reset_peak_memory_stats()
 
@@ -48,10 +85,11 @@ def main():
     print("=" * 64)
     print("SpectralConv2d Auto-Tune — Parameter Grid Search")
     print("=" * 64)
-
-    device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
-    print(f"Device: {device}")
+    print(f"Device:  {DEVICE}")
     print(f"PyTorch: {torch.__version__}")
+
+    kernels = _detect_kernels()
+    print(f"Kernels: {kernels}")
 
     # Search grid
     channels_in = [4, 8]
@@ -69,24 +107,29 @@ def main():
                     for modes in modes_list:
                         if modes > hw // 2:
                             continue
+                        for kernel_name in kernels:
+                            try:
+                                model = SpectralConv2d(
+                                    cin, cout, modes, modes,
+                                    kernel=kernel_name,
+                                ).to(DEVICE)
+                                x = torch.randn(b, cin, hw, hw, device=DEVICE)
 
-                        model = SpectralConv2d(cin, cout, modes, modes).to(device)
-                        x = torch.randn(b, cin, hw, hw, device=device)
+                                latency, mem = measure(model, x)
+                                results.append({
+                                    'H': hw, 'B': b, 'C_in': cin, 'C_out': cout,
+                                    'modes': modes, 'kernel': kernel_name,
+                                    'latency_ms': latency, 'mem_mb': mem,
+                                })
+                                mem_str = f"{mem:.1f} MB" if mem > 0 else "N/A"
+                                print(f"  H={hw:3d} B={b:2d} C=({cin:2d}->{cout:2d}) "
+                                      f"modes={modes:2d} kernel={kernel_name:<6s} | "
+                                      f"{latency:.2f} ms | mem: {mem_str}")
+                            except Exception as e:
+                                print(f"  H={hw:3d} B={b:2d} C=({cin:2d}->{cout:2d}) "
+                                      f"modes={modes:2d} kernel={kernel_name:<6s} | "
+                                      f"SKIP: {e}")
 
-                        try:
-                            latency, mem = measure(model, x)
-                            results.append({
-                                'H': hw, 'B': b, 'C_in': cin, 'C_out': cout,
-                                'modes': modes, 'latency_ms': latency, 'mem_mb': mem,
-                            })
-                            mem_str = f"{mem:.1f} MB" if mem > 0 else "N/A"
-                            print(f"  H={hw:3d} B={b:2d} C=({cin:2d}->{cout:2d}) "
-                                  f"modes={modes:2d}  |  {latency:.2f} ms  |  mem: {mem_str}")
-                        except Exception as e:
-                            print(f"  H={hw:3d} B={b:2d} C=({cin:2d}->{cout:2d}) "
-                                  f"modes={modes:2d}  |  FAIL: {e}")
-
-    # Best configs
     if results:
         print("\n" + "=" * 64)
         print("Top 5 — Lowest Latency")
@@ -94,13 +137,32 @@ def main():
         best = sorted(results, key=lambda r: r['latency_ms'])[:5]
         for r in best:
             print(f"  H={r['H']} B={r['B']} C=({r['C_in']}->{r['C_out']}) "
-                  f"modes={r['modes']}  |  {r['latency_ms']:.2f} ms")
+                  f"modes={r['modes']} kernel={r['kernel']:<6s} | "
+                  f"{r['latency_ms']:.2f} ms")
 
-        print("\nRecommended config (balanced):")
-        mid = sorted(results, key=lambda r: abs(r['latency_ms'] -
-                     sorted(results, key=lambda x: x['latency_ms'])[len(results)//2]['latency_ms']))[0]
-        print(f"  H={mid['H']} B={mid['B']} C=({mid['C_in']}->{mid['C_out']}) "
-              f"modes={mid['modes']}  |  {mid['latency_ms']:.2f} ms")
+        # Best per resolution
+        print("\n" + "=" * 64)
+        print("Best Config Per Resolution")
+        print("=" * 64)
+        for hw in resolutions:
+            per_res = [r for r in results if r['H'] == hw]
+            if per_res:
+                r = min(per_res, key=lambda x: x['latency_ms'])
+                print(f"  {hw}×{hw}: B={r['B']} C=({r['C_in']}->{r['C_out']}) "
+                      f"modes={r['modes']} kernel={r['kernel']:<6s} | "
+                      f"{r['latency_ms']:.2f} ms")
+
+        # Kernel comparison (if multiple backends available)
+        if len(kernels) > 1:
+            print("\n" + "=" * 64)
+            print("Kernel Backend Comparison (median latency, all configs)")
+            print("=" * 64)
+            for kn in kernels:
+                k_results = [r for r in results if r['kernel'] == kn]
+                if k_results:
+                    median_lat = sorted(r['latency_ms'] for r in k_results)[len(k_results) // 2]
+                    print(f"  kernel='{kn}': median {median_lat:.2f} ms "
+                          f"({len(k_results)} configs)")
 
 
 if __name__ == '__main__':

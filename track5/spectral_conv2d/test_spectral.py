@@ -3,10 +3,11 @@ SpectralConv2d correctness tests & performance benchmarks.
 
 Tests:
   1. Forward output shape
-  2. Relative error (vs manual frequency-domain computation)
-  3. Gradient backpropagation
-  4. 3D version
-  5. Performance benchmark (64x64, 128x128, 256x256)
+  2. Relative error (vs independent einsum reference)
+  3. Gradient backpropagation + gradcheck
+  4. 3D SpectralConv3d forward
+  5. Kernel backend coverage (python/supa/cpp)
+  6. Performance benchmark (64x64, 128x128, 256x256)
 """
 
 import torch
@@ -117,12 +118,62 @@ def test_3d_forward():
     print(f"  Input:  {x.shape} -> Output: {y.shape}  [OK]")
 
 
+def test_kernel_backends():
+    """Test all available kernel backends (python, supa, cpp)."""
+    print("=" * 60)
+    print("Test 5: Kernel backend coverage")
+
+    torch.manual_seed(42)
+    B, C_in, C_out, H, W = 1, 2, 3, 32, 32
+    modes1, modes2 = 8, 8
+
+    backends = {
+        'python': True,
+        'supa': False,
+        'cpp': False,
+    }
+
+    # Detect SUPA availability
+    try:
+        import torch_br.supa as supa
+        if supa.is_available():
+            backends['supa'] = True
+    except ImportError:
+        pass
+
+    # Detect C++ extension availability
+    try:
+        from complex_matmul_wrapper import complex_matmul_2d_forward
+        backends['cpp'] = True
+    except ImportError:
+        pass
+
+    for kernel_name, available in backends.items():
+        if not available:
+            print(f"  kernel='{kernel_name}': SKIP (not available)")
+            continue
+        try:
+            conv = SpectralConv2d(C_in, C_out, modes1, modes2, kernel=kernel_name)
+            x = torch.randn(B, C_in, H, W)
+            y = conv(x)
+            assert y.shape == (B, C_out, H, W), f"Shape mismatch: {y.shape}"
+            loss = y.sum()
+            loss.backward()
+            assert conv.weights_real.grad is not None, "weights_real.grad is None"
+            print(f"  kernel='{kernel_name}': [OK] fwd+bwd passed, shape={y.shape}")
+        except Exception as e:
+            print(f"  kernel='{kernel_name}': FAIL - {e}")
+            raise
+
+    print(f"  Coverage: {sum(1 for v in backends.values() if v)}/3 backends tested")
+
+
 def benchmark(sizes=None):
     if sizes is None:
         sizes = [(64, 64), (128, 128), (256, 256)]
 
     print("=" * 60)
-    print("Test 5: Performance benchmark")
+    print("Test 6: Performance benchmark")
     print(f"{'Size':<14} {'Forward (ms)':<15} {'Backward (ms)':<15} {'Mem (MB)':<12}")
     print("-" * 56)
 
@@ -159,6 +210,7 @@ if __name__ == '__main__':
     test_relative_error()
     test_backward()
     test_3d_forward()
+    test_kernel_backends()
     benchmark()
     print("\n" + "=" * 60)
-    print("All tests completed!")
+    print("All 6 tests completed!")

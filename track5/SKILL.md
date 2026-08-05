@@ -2,8 +2,8 @@
 name: track5-model-operator-dev
 description: >
   面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
-  必选题：2D/3D 频域截断 + torch.autograd.Function + torch.extension (C++/ATen)
-  复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum/fused_madd，
+  必选题：2D/3D 频域截断 + torch.autograd.Function + torch.utils.cpp_extension (C++/ATen)
+  复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum，
   相对误差 1.16e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
   LaplacianKernel + Adam/L-BFGS 两阶段训练，相对 L2 误差 0.160%。含 BIREN 适配层
   （环境检测、FFT fallback、显存预算）与 6 段 Agent 开发日志。
@@ -79,7 +79,6 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 |---|---|---|
 | `.unsqueeze() * .permute()` | `supa.elementwise_mul` | 广播逐元素乘 |
 | `.sum(dim=N)` | `supa.reduce_sum` | 跨通道归约 |
-| `ac - bd`, `ad + bc` | `supa.fused_madd` | 融合乘加 |
 | `torch.autograd.grad` ×2 | `supa.autograd.batched_hessian` | PINN Laplacian |
 
 详见 `track5/biren/compat.py` 中 `SupaComplexMatmul` 和 `SupaLaplacianKernel` 类的完整实现。
@@ -110,14 +109,14 @@ python test_cpp_extension.py  # 验证 C++ vs Python 一致性
 pip install -r track5/requirements.txt
 ```
 
-### 2. SpectralConv2d 正确性验证（5 项测试）
+### 2. SpectralConv2d 正确性验证（6 项测试）
 
 ```bash
 cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
-预期输出：5 项测试全部 PASS，相对误差 1.16e-07，gradcheck 通过。
+预期输出：6 项测试全部 PASS（含 kernel='python'|'supa'|'cpp' 多后端覆盖），相对误差 1.16e-07，gradcheck 通过。
 
 ### 3. PINN 训练 + 可视化
 
@@ -135,7 +134,7 @@ cd track5/biren
 python compat.py
 ```
 
-预期输出：环境检测 + FFT roundtrip + SUPA kernel 验证 + 显存预算估算。
+预期输出：环境检测 + FFT roundtrip + SUPA kernel 验证 + 显存实测数据（biren_test_results.md）。
 
 ### 5. PINN 前向推理（使用预训练权重）
 
@@ -159,7 +158,7 @@ print(f'Inference OK: {T.shape}')
 2. **可复现性：** 固定随机种子，提供解析解验证
 3. **GPU 适配：** 提供 PyTorch → torch_br 的完整映射表和适配层代码；SUPA kernel 在可用时真实调用 SUPA API (elementwise_mul / reduce_sum / fused_madd)，不可用时自动 fallback
 4. **多 kernel 注入：** SpectralConv2d/3d 支持 `kernel='python'|'supa'|'cpp'` 三后端切换
-5. **自动调优：** `tune.py` 对 modes/batch/resolution 做网格搜索，输出最优配置
+5. **自动调优：** `tune.py` 对 modes/batch/resolution/kernel 四维网格搜索，支持 BIREN/CUDA/CPU，输出最优配置 + kernel 后端对比
 6. **反向传播优化：** `ctx.needs_input_grad` 跳过冻结权重的无用 dw 计算 (~40% 反向节省)
 7. **Agent 协作：** 6 段有效交互日志覆盖全部 6 种场景
 
@@ -176,9 +175,9 @@ print(f'Inference OK: {T.shape}')
 track5/
 ├── spectral_conv2d/          # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py    #   autograd.Function + 2D/3D (kernel注入)
-│   ├── test_spectral.py      #   5项测试 (形状/精度/梯度/3D/性能)
+│   ├── test_spectral.py      #   6项测试 (形状/精度/梯度/3D/kernel多后端/性能)
 │   ├── test_cpp_extension.py #   C++ extension 验证 (5项)
-│   ├── tune.py               #   自动调优 (modes/batch/resolution网格搜索)
+│   ├── tune.py               #   自动调优 (modes/batch/resolution/kernel 四维搜索, BIREN/CUDA/CPU)
 │   └── cpp/                  #   torch.extension (C++/ATen)
 │       ├── complex_matmul.cpp    #   C++ kernel (forward + backward)
 │       ├── setup.py              #   编译脚本
