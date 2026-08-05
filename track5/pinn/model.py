@@ -12,6 +12,20 @@ Architecture: MLP with >= 4 hidden layers, >= 64 neurons each.
 
 import torch
 import torch.nn as nn
+import os as _os
+import sys as _sys
+
+# BIREN Laplacian — dispatch to SUPA batched_hessian when available.
+_PARENT_DIR = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+if _PARENT_DIR not in _sys.path:
+    _sys.path.insert(0, _PARENT_DIR)
+
+try:
+    from biren.compat import SupaLaplacianKernel, has_supa
+    _USE_SUPA_LAPLACIAN = has_supa()
+except ImportError:
+    SupaLaplacianKernel = None
+    _USE_SUPA_LAPLACIAN = False
 
 
 # ============================================================
@@ -139,8 +153,9 @@ class PINN(nn.Module):
         """
         Compute nabla^2 T = d^2T/dx^2 + d^2T/dy^2.
 
-        Delegates to LaplacianKernel.compute — the core autograd kernel
-        for physics-informed training.
+        Dispatches to SupaLaplacianKernel (SUPA batched_hessian) when
+        BIREN GPU is available; falls back to LaplacianKernel (double
+        autograd.grad) on CPU/CUDA.
 
         Args:
             x: (N, 1) interior collocation points, requires_grad=True
@@ -149,4 +164,6 @@ class PINN(nn.Module):
             laplacian: (N, 1)
         """
         T = self.forward(x, y)
+        if _USE_SUPA_LAPLACIAN and SupaLaplacianKernel is not None:
+            return SupaLaplacianKernel.compute(T, x, y)
         return LaplacianKernel.compute(T, x, y)

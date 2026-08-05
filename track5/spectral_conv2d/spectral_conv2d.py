@@ -203,6 +203,15 @@ class SpectralConv2d(nn.Module):
         self.modes1 = modes1
         self.modes2 = modes2
         self.kernel = kernel
+        self._has_cpp = False
+        self._cpp_forward = None
+        if kernel == 'cpp':
+            try:
+                from complex_matmul_wrapper import complex_matmul_2d_forward
+                self._cpp_forward = complex_matmul_2d_forward
+                self._has_cpp = True
+            except ImportError:
+                pass
 
         scale = 1.0 / (in_channels * out_channels)
         self.weights_real = nn.Parameter(
@@ -214,12 +223,8 @@ class SpectralConv2d(nn.Module):
         """Dispatch to selected kernel backend."""
         if self.kernel == 'supa' and SupaComplexMatmul is not None:
             return SupaComplexMatmul.forward_2d(xr, xi, wr, wi)
-        elif self.kernel == 'cpp':
-            try:
-                from complex_matmul_wrapper import complex_matmul_2d_forward
-                return complex_matmul_2d_forward(xr, xi, wr, wi)
-            except ImportError:
-                pass  # fall through to default
+        elif self.kernel == 'cpp' and self._has_cpp:
+            return self._cpp_forward(xr, xi, wr, wi)
         return ComplexMatmul2dFunction.apply(xr, xi, wr, wi)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -267,6 +272,15 @@ class SpectralConv3d(nn.Module):
         self.modes2 = modes2
         self.modes3 = modes3
         self.kernel = kernel
+        self._has_cpp = False
+        self._cpp_forward = None
+        if kernel == 'cpp':
+            try:
+                from complex_matmul_wrapper import complex_matmul_3d_forward
+                self._cpp_forward = complex_matmul_3d_forward
+                self._has_cpp = True
+            except ImportError:
+                pass
 
         scale = 1.0 / (in_channels * out_channels)
         self.weights_real = nn.Parameter(
@@ -280,12 +294,8 @@ class SpectralConv3d(nn.Module):
         """Dispatch to selected kernel backend."""
         if self.kernel == 'supa' and SupaComplexMatmul is not None:
             return SupaComplexMatmul.forward_3d(xr, xi, wr, wi)
-        elif self.kernel == 'cpp':
-            try:
-                from complex_matmul_wrapper import complex_matmul_3d_forward
-                return complex_matmul_3d_forward(xr, xi, wr, wi)
-            except ImportError:
-                pass
+        elif self.kernel == 'cpp' and self._has_cpp:
+            return self._cpp_forward(xr, xi, wr, wi)
         return ComplexMatmul3dFunction.apply(xr, xi, wr, wi)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

@@ -167,17 +167,6 @@ class SupaComplexMatmul:
         return (a * b).sum(dim=dim)
 
     @staticmethod
-    def _fused_madd(a: torch.Tensor, scale: float, b: torch.Tensor) -> torch.Tensor:
-        """Fused multiply-add: a * scale + b, via SUPA when available."""
-        if has_supa():
-            try:
-                import torch_br.supa as supa
-                return supa.fused_madd(a, scale, b)
-            except (ImportError, AttributeError, RuntimeError):
-                pass
-        return a * scale + b
-
-    @staticmethod
     def _complex_mul_add(
         ar: torch.Tensor, ai: torch.Tensor,
         br: torch.Tensor, bi: torch.Tensor,
