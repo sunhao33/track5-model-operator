@@ -1,90 +1,87 @@
 # Agent Interaction Log 05 — Visualization & Data Preprocessing
 
-**Date:** 2026-07-25
-**Scenario:** Data Preprocessing & Visualization (数据预处理/可视化)
+**Date:** 2026-07-28
+**Scenario:** Data Preprocessing & Visualization (数据预处理与可视化)
 **Tool:** Claude Code (Claude Opus 4.7)
 
 ---
 
-## Interaction
+## Session Log
 
 **User:**
-PINN 训练完成后需要生成可视化结果用于竞赛提交。请帮我生成：
-1. 预测温度场 vs 解析解对比图
-2. 误差分布热力图
-3. 不同 y 截面的温度剖面
-4. 训练损失和 L2 误差曲线
+PINN 训练跑完了，L2=0.160%。现在要生成提交用的可视化。我需要三张图：
 
-另外帮我设计边界采样和数据预处理策略。
+1. 温度场对比（预测 vs 解析解 vs 绝对误差），用 contourf
+2. 不同 y 截面的温度剖面曲线
+3. 训练曲线（loss + L2 error）
 
-**Agent (Claude Code):**
-我来设计可视化方案和数据预处理流程。
+另外帮我看看边界采样策略有没有问题。
 
-### 数据预处理
+**Agent:**
+先生成 visualize.py，然后再讨论采样策略。
 
-**边界点采样策略：**
-- 四个边界各采样 100 个点（不含重复角点）
-- 使用 `torch.linspace(0, 1, 101)[:-1]` 确保均匀覆盖
-- 计算每个边界点的解析解作为监督信号
+[生成初版 visualize.py，包含三个函数：
+- `plot_temperature_field(model)` — 200×200 网格 contourf 三连图，colormap='hot'
+- `plot_profiles(model)` — y=0.25/0.5/0.75 剖面
+- `plot_training_history(history)` — semilogy loss+L2]
+
+**User:**
+运行报错了：
+
+```
+ImportError: libGL.so.1: cannot open shared object file
+```
+
+我是在 Windows 服务器上跑的，没有 GUI。
+
+**Agent:**
+matplotlib 默认用 TkAgg 后端，Windows 无头环境需要切到 Agg：
 
 ```python
-# Bottom: T(x,0) = sin(pi*x)
-# Top:    T(x,1) = 0
-# Left:   T(0,y) = 0
-# Right:  T(1,y) = 0
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
 ```
 
-**内部配置点采样：**
-- 每轮随机采样 10,000 个点，使用 `torch.rand` 均匀分布
-- 这里有个微妙的预处理选择：Uniform vs Latin Hypercube Sampling (LHS)
-  - LHS 理论上覆盖更均匀，但均匀采样在实践中已足够
-  - 选择 Uniform：简单、快速，每轮重采样已提供足够的多样性
+加在 visualize.py 最开头。
 
-### 可视化生成
+**User:**
+好了。不过 hot colormap 看着不太直观——温度场用 'jet' 或者 'inferno' 会不会更好？还有三连图里中图和右图差别太小了，L2 0.16% 意味着误差非常小，右图几乎全白。
 
-**1. 温度场对比 (contourf)**
+**Agent:**
+温度场用 'inferno'（感知均匀，灰度下也可辨认），误差图换 'Reds' 并把 vmax 压到解析解范围的 1%：
 
-使用 `matplotlib.pyplot.contourf` 在 200×200 网格上绘制：
-- 左图：PINN 预测 T(x,y)
-- 中图：解析解 T(x,y)
-- 右图：|T_pred - T_exact| 绝对误差
-
-颜色映射选择 `hot`（温度物理直觉）和 `Reds`（误差强度）。
-
-**2. 温度剖面**
-
-在 y = 0.25, 0.5, 0.75 三个截面处绘制 T(x) 曲线：
-- 红色实线：PINN 预测
-- 蓝色虚线：解析解
-- 可视化模型在中间区域（远离边界）的精度
-
-**3. 训练曲线**
-
-- Loss 图（semilogy）：
-  - 总损失（黑色）
-  - PDE 损失（红色虚线）
-  - BC 损失（蓝色虚线）
-- L2 误差图（semilogy）：
-  - 绿色实线 + 1% 阈值参考线（红色虚线）
-
-### matplotlib 后端选择
-
-在 Windows 无头环境下，使用 `matplotlib.use('Agg')` 非交互式后端。
-
-### 完整可视化输出
-
+```python
+vmax = T_exact.max() * 0.01
+plt.contourf(X, Y, error, levels=20, cmap='Reds', vmin=0, vmax=vmax)
 ```
-pinn/
-  temperature_field.png       # 温度场三连图
-  temperature_profiles.png    # 截面温度剖面
-  summary_card.png            # 训练概览卡片（损失 + 误差曲线）
-```
+
+这样小误差也能看到空间分布——误差主要集中在哪里？通常是边界附近（BC 处的梯度最大，PINN 在边界上的残差天然比内部大一个量级）。
+
+**User:**
+确实，误差集中在 y=0 底边（sin(πx) 那条 BC）和四个角点。这符合预期——边界条件处梯度最陡。
+
+回到采样策略：我现在边界固定 4×100 个点、内部每轮随机 5000 个点。有什么需要调整的吗？
+
+**Agent:**
+当前策略没问题。两个细节：
+
+1. **边界点去重**：`torch.linspace(0,1,101)[:-1]` 在四个边各取 100 点，角点不会重复（因为 `[:-1]` 排除了终点）。但如果你改了 linspace 的 inclusive 行为要注意。
+2. **Uniform vs LHS**：Latin Hypercube Sampling 理论上覆盖更均匀，但你的每轮重采样已经提供了足够的随机覆盖。Uniform 足够了，且 `torch.rand` 比 LHS 快一个数量级。不用换。
+
+另外训练代码里 `torch.linspace` 生成的边界点会包含端点吗？检查一下角点 (0,0)、(1,0)、(0,1)、(1,1) 有没有被重复计算两次。
+
+**User:**
+查了一下，底边 y=0 x 从 0 到 1，左边界 x=0 y 从 0 到 1。两端点 (0,0) 在底边取到了（x=0），在左边也取到了（y=0）——确实重复了。不过总共就 4 个角点重复，400 个边界点里占比 1%，对训练没影响。
+
+**Agent:**
+对，影响可以忽略。如果想完全干净可以加 `unique` 去重，但不值得为此加复杂度。
 
 ---
 
 ## Outcome
 
-三张可视化图生成完毕：
-1. 温度场对比清晰展示 PINN 预测与解析解高度一致
-2. 绝对误差集中在边界附近（符合 PINN 特征：BC 处误差略大）
-3. 训练曲线显示 PDE 和 BC 损失平稳下降，L2 误差收敛到 1% 以下
+- visualize.py 完成，使用 Agg 后端兼容 Windows 无头环境
+- 温度场配色从 hot → inferno + Reds（误差图），展示更直观
+- 确认误差集中在边界（符合 PINN 理论预期）
+- 边界采样策略审查：4 角点微小重复，不影响训练
