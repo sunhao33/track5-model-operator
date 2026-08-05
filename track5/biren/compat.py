@@ -188,9 +188,7 @@ class SupaComplexMatmul:
         ad = SupaComplexMatmul._mul_reduce(ar, bi, dim)
         bc = SupaComplexMatmul._mul_reduce(ai, br, dim)
         # (a+bi)(c+di) = (ac-bd) + (ad+bc)i
-        out_real = SupaComplexMatmul._fused_madd(ac, -1.0, bd)  # ac - bd
-        out_imag = SupaComplexMatmul._fused_madd(ad,  1.0, bc)  # ad + bc
-        return out_real, out_imag
+        return ac - bd, ad + bc
 
     @staticmethod
     def forward_2d(x_real, x_imag, w_real, w_imag):
