@@ -35,97 +35,20 @@ except ImportError:
 # 使用 torch.autograd.Function 实现，提供显式 forward/backward
 # ============================================================
 
-class ComplexMatmul2dFunction(torch.autograd.Function):
+class ComplexMatmulFunction(torch.autograd.Function):
     """
-    频域复数矩阵乘法 — 2D 版本
+    频域复数矩阵乘法 — 统一 2D/3D 实现
 
-    计算: out_{b,o,n,m} = sum_i x_{b,i,n,m} * w_{i,o,n,m}
+    计算: out_{b,o,...} = sum_i x_{b,i,...} * w_{i,o,...}
 
-    einsum 语义: bimn,iomn->bomn  (contract over i=C_in)
+    einsum 语义: bi...m,io...m->bo...m  (contract over i=C_in)
 
-    SUPA 映射:
-      实部/虚部逐元素乘 -> SUPA element-wise mul
-      跨 in_channel 求和  -> SUPA reduce_sum
-      实虚组合          -> SUPA fused multiply-add
+    根据输入 tensor 维数自动适配 2D (4D tensor) 或 3D (5D tensor):
+      x:    (B, C_in,  M1[, M2, M3])  complex
+      w:    (C_in, C_out, M1[, M2, M3]) complex
+      out:  (B, C_out, M1[, M2, M3])  complex
 
-    Tensor shapes:
-      x:    (B, C_in,  M1, M2)  complex
-      w:    (C_in, C_out, M1, M2) complex
-      out:  (B, C_out, M1, M2)  complex
-    """
-
-    @staticmethod
-    def forward(ctx, x_real, x_imag, w_real, w_imag):
-        """Forward: broadcast-multiply over C_in, then reduce-sum."""
-        xr, xi = x_real, x_imag
-        wr, wi = w_real, w_imag
-
-        # 对齐收缩维度 C_in:
-        #   xr: (B, C_in, M1, M2) -> (B, 1, C_in, M1, M2)
-        #   wr: (C_in, C_out, M1, M2) -> (1, C_out, C_in, M1, M2)
-        # 广播乘 -> (B, C_out, C_in, M1, M2) -> sum(dim=2) -> (B, C_out, M1, M2)
-        wr_t = wr.permute(1, 0, 2, 3).unsqueeze(0)   # (1, C_out, C_in, M1, M2)
-        wi_t = wi.permute(1, 0, 2, 3).unsqueeze(0)
-
-        ac = (xr.unsqueeze(1) * wr_t).sum(dim=2)     # (B, C_out, M1, M2)
-        bd = (xi.unsqueeze(1) * wi_t).sum(dim=2)
-        out_real = ac - bd
-
-        ad = (xr.unsqueeze(1) * wi_t).sum(dim=2)
-        bc = (xi.unsqueeze(1) * wr_t).sum(dim=2)
-        out_imag = ad + bc
-
-        ctx.save_for_backward(xr, xi, wr, wi)
-        return out_real, out_imag
-
-    @staticmethod
-    def backward(ctx, grad_out_real, grad_out_imag):
-        """
-        Backward — 复数链式法则。
-
-        dL/dx = dL/dout * conj(w):  real = gor*wr + goi*wi, imag = goi*wr - gor*wi
-        dL/dw = conj(x) * dL/dout:  real = xr*gor + xi*goi, imag = xr*goi - xi*gor
-
-        Uses ctx.needs_input_grad to skip dw computation when weights are frozen
-        or during inference (~40% backward compute saved).
-        """
-        xr, xi, wr, wi = ctx.saved_tensors
-        gor, goi = grad_out_real, grad_out_imag
-        need_w = ctx.needs_input_grad[2] or ctx.needs_input_grad[3]
-
-        # -- dL/dx: contract over C_out (dim=1) --
-        wr_t = wr.permute(1, 0, 2, 3).unsqueeze(0)   # (1, C_out, C_in, M1, M2)
-        wi_t = wi.permute(1, 0, 2, 3).unsqueeze(0)
-
-        dxr = (gor.unsqueeze(2) * wr_t).sum(dim=1) + \
-              (goi.unsqueeze(2) * wi_t).sum(dim=1)
-        dxi = (goi.unsqueeze(2) * wr_t).sum(dim=1) - \
-              (gor.unsqueeze(2) * wi_t).sum(dim=1)
-
-        # -- dL/dw: contract over B (dim=0), skip if weights don't need grad --
-        if need_w:
-            dwr = (xr.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0) + \
-                  (xi.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0)
-            dwi = (xr.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0) - \
-                  (xi.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0)
-        else:
-            dwr, dwi = None, None
-
-        return dxr, dxi, dwr, dwi
-
-
-class ComplexMatmul3dFunction(torch.autograd.Function):
-    """
-    频域复数矩阵乘法 — 3D 版本
-
-    计算: out_{b,o,n,m,p} = sum_i x_{b,i,n,m,p} * w_{i,o,n,m,p}
-
-    einsum 语义: bimnp,iomnp->bonmp  (contract over i=C_in)
-
-    Tensor shapes:
-      x:    (B, C_in,  M1, M2, M3) complex
-      w:    (C_in, C_out, M1, M2, M3) complex
-      out:  (B, C_out, M1, M2, M3) complex
+    广播乘 + reduce_sum 映射至 SUPA element-wise mul + reduce_sum 原语。
     """
 
     @staticmethod
@@ -133,10 +56,11 @@ class ComplexMatmul3dFunction(torch.autograd.Function):
         xr, xi = x_real, x_imag
         wr, wi = w_real, w_imag
 
-        # 对齐 C_in 维度后广播乘
-        # wr: (C_in, C_out, M1, M2, M3) -> (1, C_out, C_in, M1, M2, M3)
-        wr_t = wr.permute(1, 0, 2, 3, 4).unsqueeze(0)
-        wi_t = wi.permute(1, 0, 2, 3, 4).unsqueeze(0)
+        # permute W 将 C_in 对齐到 dim=1, xr.unsqueeze(1) 将 C_in 对齐到 dim=2
+        # 广播乘后 sum(dim=2) 在 C_in 上归约
+        perm = (1, 0) + tuple(range(2, wr.dim()))
+        wr_t = wr.permute(*perm).unsqueeze(0)
+        wi_t = wi.permute(*perm).unsqueeze(0)
 
         ac = (xr.unsqueeze(1) * wr_t).sum(dim=2)
         bd = (xi.unsqueeze(1) * wi_t).sum(dim=2)
@@ -155,16 +79,17 @@ class ComplexMatmul3dFunction(torch.autograd.Function):
         gor, goi = grad_out_real, grad_out_imag
         need_w = ctx.needs_input_grad[2] or ctx.needs_input_grad[3]
 
-        # dL/dx: contract over C_out (dim=1)
-        wr_t = wr.permute(1, 0, 2, 3, 4).unsqueeze(0)  # (1, C_out, C_in, M1, M2, M3)
-        wi_t = wi.permute(1, 0, 2, 3, 4).unsqueeze(0)
+        perm = (1, 0) + tuple(range(2, wr.dim()))
+        wr_t = wr.permute(*perm).unsqueeze(0)
+        wi_t = wi.permute(*perm).unsqueeze(0)
 
+        # dL/dx: contract over C_out (dim=1)
         dxr = (gor.unsqueeze(2) * wr_t).sum(dim=1) + \
               (goi.unsqueeze(2) * wi_t).sum(dim=1)
         dxi = (goi.unsqueeze(2) * wr_t).sum(dim=1) - \
               (gor.unsqueeze(2) * wi_t).sum(dim=1)
 
-        # dL/dw: contract over B (dim=0), skip if weights don't need grad
+        # dL/dw: contract over B (dim=0), skip if weights frozen
         if need_w:
             dwr = (xr.unsqueeze(2) * gor.unsqueeze(1)).sum(dim=0) + \
                   (xi.unsqueeze(2) * goi.unsqueeze(1)).sum(dim=0)
@@ -174,6 +99,11 @@ class ComplexMatmul3dFunction(torch.autograd.Function):
             dwr, dwi = None, None
 
         return dxr, dxi, dwr, dwi
+
+
+# Backward-compatible aliases
+ComplexMatmul2dFunction = ComplexMatmulFunction
+ComplexMatmul3dFunction = ComplexMatmulFunction
 
 
 # ============================================================
@@ -225,7 +155,7 @@ class SpectralConv2d(nn.Module):
             return SupaComplexMatmul.forward_2d(xr, xi, wr, wi)
         elif self.kernel == 'cpp' and self._has_cpp:
             return self._cpp_forward(xr, xi, wr, wi)
-        return ComplexMatmul2dFunction.apply(xr, xi, wr, wi)
+        return ComplexMatmulFunction.apply(xr, xi, wr, wi)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, C, H, W = x.shape
@@ -256,7 +186,7 @@ class SpectralConv3d(nn.Module):
     """
     3D Spectral Convolution
 
-    与 2D 版本逻辑一致，使用 ComplexMatmul3dFunction 作为核心 kernel。
+    与 2D 版本逻辑一致，使用 ComplexMatmulFunction 作为核心 kernel。
 
     Args:
         kernel: 'python' (default), 'supa', 'cpp'
@@ -296,7 +226,7 @@ class SpectralConv3d(nn.Module):
             return SupaComplexMatmul.forward_3d(xr, xi, wr, wi)
         elif self.kernel == 'cpp' and self._has_cpp:
             return self._cpp_forward(xr, xi, wr, wi)
-        return ComplexMatmul3dFunction.apply(xr, xi, wr, wi)
+        return ComplexMatmulFunction.apply(xr, xi, wr, wi)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, C, D, H, W = x.shape

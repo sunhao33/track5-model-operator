@@ -84,12 +84,18 @@ def train_pinn(
     w_bc: float = 10.0,
     lr_schedule: bool = True,
     log_every: int = 300,
+    source_fn=None,
     model=None,
 ):
     """
-    Train a PINN to solve the 2D Laplace equation.
+    Train a PINN to solve the 2D Laplace or Poisson equation.
+
+    Laplace:  nabla^2 T = 0          (source_fn=None)
+    Poisson:  nabla^2 T = f(x,y)     (source_fn=callable)
 
     Args:
+        source_fn: f(x,y) for Poisson equation, or None for Laplace.
+                   Signature: (x: (N,1), y: (N,1)) -> (N,1).
         model: existing PINN to continue training (creates new if None)
 
     Returns:
@@ -122,7 +128,8 @@ def train_pinn(
 
         # PDE residual loss
         laplacian = model.compute_laplacian(x_int, y_int)
-        pde_loss = torch.mean(laplacian ** 2)
+        residual = laplacian if source_fn is None else laplacian - source_fn(x_int, y_int)
+        pde_loss = torch.mean(residual ** 2)
 
         # Boundary condition loss
         T_bc_pred = model(x_bc, y_bc)
@@ -154,12 +161,15 @@ def train_pinn(
 def finetune_lbfgs(model, n_interior=10000, n_boundary=100,
                    w_pde=1.0, w_bc=10.0, max_iter=150,
                    tolerance_grad=1e-7, tolerance_change=1e-9,
-                   log_every=25):
+                   log_every=25, source_fn=None):
     """
     Fine-tune PINN with L-BFGS for high-precision convergence.
 
     L-BFGS uses a fixed, larger collocation set and is the standard
     approach in PINN literature for achieving <1% error.
+
+    Args:
+        source_fn: f(x,y) for Poisson equation, or None for Laplace.
     """
     device = next(model.parameters()).device
 
@@ -187,11 +197,11 @@ def finetune_lbfgs(model, n_interior=10000, n_boundary=100,
 
     def closure():
         optimizer.zero_grad()
-        # Re-enable grad — LBFGS line search may invalidate it across calls
         x_int.requires_grad_(True)
         y_int.requires_grad_(True)
         laplacian = model.compute_laplacian(x_int, y_int)
-        pde_loss = torch.mean(laplacian ** 2)
+        residual = laplacian if source_fn is None else laplacian - source_fn(x_int, y_int)
+        pde_loss = torch.mean(residual ** 2)
         T_bc_pred = model(x_bc, y_bc)
         bc_loss = torch.mean((T_bc_pred - T_bc) ** 2)
         loss = w_pde * pde_loss + w_bc * bc_loss
@@ -202,16 +212,14 @@ def finetune_lbfgs(model, n_interior=10000, n_boundary=100,
         loss = optimizer.step(closure)
 
         if iteration % log_every == 0 or iteration == 1:
-            # Re-enable grad for logging evaluation
             x_int.requires_grad_(True)
             y_int.requires_grad_(True)
             with torch.no_grad():
-                # Use forward-only for BC (no grad needed)
                 T_bc_pred = model(x_bc, y_bc)
                 bc_loss = torch.mean((T_bc_pred - T_bc) ** 2).item()
-            # Compute laplacian outside no_grad since it needs autograd internally
             laplacian = model.compute_laplacian(x_int, y_int)
-            pde_loss = torch.mean(laplacian ** 2).item()
+            residual = laplacian if source_fn is None else laplacian - source_fn(x_int, y_int)
+            pde_loss = torch.mean(residual ** 2).item()
             l2_err = relative_l2_error(model)
             history['epoch'].append(iteration)
             history['loss'].append(loss.item())
