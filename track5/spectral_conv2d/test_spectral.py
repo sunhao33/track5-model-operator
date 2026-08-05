@@ -94,7 +94,7 @@ def test_backward():
     print()
 
     # Numerical gradient verification via torch.autograd.gradcheck
-    print("  gradcheck (float64, ComplexMatmul2dFunction):")
+    print("  gradcheck (float64, ComplexMatmulFunction):")
     from spectral_conv2d import ComplexMatmulFunction
     xr = torch.randn(2, 3, 4, 4, dtype=torch.float64, requires_grad=True)
     xi = torch.randn(2, 3, 4, 4, dtype=torch.float64, requires_grad=True)

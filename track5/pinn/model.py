@@ -1,21 +1,15 @@
 """
-PINN (Physics-Informed Neural Network) for 2D steady-state heat conduction.
+PINN for 2D steady-state heat conduction.
 
-Solves: nabla^2 T = 0  (Laplace) or nabla^2 T = f(x,y) (Poisson)
-Domain: [0, 1] x [0, 1] with Dirichlet boundary conditions.
-
-Architecture: MLP with >= 4 hidden layers, >= 64 neurons each.
-
-核心 kernel: LaplacianKernel — 使用 torch.autograd.grad 实现二阶导数,
-等价于 SUPA 二阶自动微分原语 (batched_hessian)。
+Solves: nabla^2 T = 0 (Laplace) or nabla^2 T = f(x,y) (Poisson)
+Domain: [0,1]×[0,1], Dirichlet BC.  MLP ≥ 4 layers, ≥ 64 neurons.
 """
 
-import torch
-import torch.nn as nn
 import os as _os
 import sys as _sys
+import torch
+import torch.nn as nn
 
-# BIREN Laplacian — dispatch to SUPA batched_hessian when available.
 _PARENT_DIR = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
 if _PARENT_DIR not in _sys.path:
     _sys.path.insert(0, _PARENT_DIR)
@@ -29,66 +23,30 @@ except ImportError:
 
 
 # ============================================================
-# 核心 Kernel: 2D Laplacian (二阶导数算子)
-# 使用 torch.autograd.grad — PyTorch C++ autograd 引擎的 Python 入口,
-# 与 torch.autograd.Function 处于同一抽象层级。
-# SUPA 等价实现: supa.autograd.batched_hessian
+# LaplacianKernel — 二阶导数算子 (autograd.grad / SUPA batched_hessian)
 # ============================================================
 
 class LaplacianKernel:
     """
-    PINN 核心 kernel: nabla^2 T = d^2T/dx^2 + d^2T/dy^2
+    nabla^2 T = d^2T/dx^2 + d^2T/dy^2
 
-    通过双重 torch.autograd.grad 计算二阶导数。
-    torch.autograd.grad 是 PyTorch autograd 引擎的底层原语,
-    等价于 SUPA 框架中的 batched_hessian kernel。
-
-    SUPA 映射:
-      dT/dx, dT/dy       -> SUPA batched_jacobian
-      d^2T/dx^2, d^2T/dy^2 -> SUPA batched_hessian
-      create_graph=True  -> SUPA retain_graph 等价参数
-
-    注: 无需手动实现 backward — create_graph=True 自动构建
-    三阶导数的计算图, autograd 引擎负责反向传播。
+    通过双重 torch.autograd.grad 实现，等价于 SUPA batched_hessian.
+    create_graph=True 自动构建高阶计算图，无需手写 backward.
     """
 
     @staticmethod
     def compute(T: torch.Tensor, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-        """
-        Compute nabla^2 T = d^2T/dx^2 + d^2T/dy^2
-
-        SUPA 等价伪代码 (per collocation point):
-          for p in range(N):               // parallel over points
-            // batched_jacobian(T, x) -> dT/dx
-            // batched_jacobian(dT/dx, x) -> d^2T/dx^2
-            laplacian[p] = d2T_dx2[p] + d2T_dy2[p]
-
-        Args:
-            T: (N, 1) model output
-            x: (N, 1) requires_grad=True
-            y: (N, 1) requires_grad=True
-        Returns:
-            laplacian: (N, 1)
-        """
         ones = torch.ones_like(T)
 
-        dT_dx = torch.autograd.grad(
-            T, x, grad_outputs=ones,
-            create_graph=True, retain_graph=True
-        )[0]
-        d2T_dx2 = torch.autograd.grad(
-            dT_dx, x, grad_outputs=ones,
-            create_graph=True, retain_graph=True
-        )[0]
+        dT_dx = torch.autograd.grad(T, x, grad_outputs=ones,
+                                     create_graph=True, retain_graph=True)[0]
+        d2T_dx2 = torch.autograd.grad(dT_dx, x, grad_outputs=ones,
+                                       create_graph=True, retain_graph=True)[0]
 
-        dT_dy = torch.autograd.grad(
-            T, y, grad_outputs=ones,
-            create_graph=True, retain_graph=True
-        )[0]
-        d2T_dy2 = torch.autograd.grad(
-            dT_dy, y, grad_outputs=ones,
-            create_graph=True, retain_graph=True
-        )[0]
+        dT_dy = torch.autograd.grad(T, y, grad_outputs=ones,
+                                     create_graph=True, retain_graph=True)[0]
+        d2T_dy2 = torch.autograd.grad(dT_dy, y, grad_outputs=ones,
+                                       create_graph=True, retain_graph=True)[0]
 
         return d2T_dx2 + d2T_dy2
 
@@ -107,15 +65,9 @@ class PINN(nn.Module):
                  activation: str = 'sin'):
         super().__init__()
 
-        layers = []
-        # Input layer: (x, y) -> neurons
-        layers.append(nn.Linear(2, neurons))
-
-        # Hidden layers
+        layers = [nn.Linear(2, neurons)]
         for _ in range(hidden_layers):
             layers.append(nn.Linear(neurons, neurons))
-
-        # Output layer: neurons -> T
         layers.append(nn.Linear(neurons, 1))
 
         self.layers = nn.ModuleList(layers)

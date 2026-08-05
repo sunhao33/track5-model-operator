@@ -1,11 +1,10 @@
 """
-SpectralConv2d / SpectralConv3d — FNO 核心算子
+SpectralConv2d / SpectralConv3d — FNO 频域卷积算子.
 
-计算流程: RFFT -> 频域截断 -> 复数矩阵乘 -> IRFFT
-参考: Fourier Neural Operator for Parametric PDEs (Li et al., 2021)
+Reference: Fourier Neural Operator for Parametric PDEs (Li et al., 2021)
 
-核心 kernel (复数矩阵乘) 使用 torch.autograd.Function 实现,
-提供显式前向/反向以适配 SUPA / torch.extension 迁移。
+Pipeline: RFFT → 频域截断 → 复数矩阵乘 → IRFFT
+核心 kernel 使用 torch.autograd.Function 实现，映射至 SUPA 原语。
 """
 
 import os as _os
@@ -31,24 +30,17 @@ except ImportError:
 
 
 # ============================================================
-# 核心 Kernel: 频域复数矩阵乘法
-# 使用 torch.autograd.Function 实现，提供显式 forward/backward
+# ComplexMatmulFunction — 频域复数矩阵乘 (torch.autograd.Function)
 # ============================================================
 
 class ComplexMatmulFunction(torch.autograd.Function):
     """
-    频域复数矩阵乘法 — 统一 2D/3D 实现
+    频域复数矩阵乘法 — 2D/3D 自适应.
 
     计算: out_{b,o,...} = sum_i x_{b,i,...} * w_{i,o,...}
+    根据输入维数自动适配: 4D tensor → 2D, 5D tensor → 3D.
 
-    einsum 语义: bi...m,io...m->bo...m  (contract over i=C_in)
-
-    根据输入 tensor 维数自动适配 2D (4D tensor) 或 3D (5D tensor):
-      x:    (B, C_in,  M1[, M2, M3])  complex
-      w:    (C_in, C_out, M1[, M2, M3]) complex
-      out:  (B, C_out, M1[, M2, M3])  complex
-
-    广播乘 + reduce_sum 映射至 SUPA element-wise mul + reduce_sum 原语。
+    广播乘 + reduce_sum 模式映射至 SUPA elementwise_mul + reduce_sum.
     """
 
     @staticmethod
@@ -101,13 +93,12 @@ class ComplexMatmulFunction(torch.autograd.Function):
         return dxr, dxi, dwr, dwi
 
 
-# Backward-compatible aliases
 ComplexMatmul2dFunction = ComplexMatmulFunction
 ComplexMatmul3dFunction = ComplexMatmulFunction
 
 
 # ============================================================
-# SpectralConv2d — 使用自定义 kernel
+# SpectralConv2d
 # ============================================================
 
 class SpectralConv2d(nn.Module):
@@ -184,12 +175,12 @@ class SpectralConv2d(nn.Module):
 
 class SpectralConv3d(nn.Module):
     """
-    3D Spectral Convolution
+    3D Spectral Convolution — FNO 核心算子.
 
-    与 2D 版本逻辑一致，使用 ComplexMatmulFunction 作为核心 kernel。
+    Pipeline: RFFT3 → 频域截断 → 复数矩阵乘 → IRFFT3
 
     Args:
-        kernel: 'python' (default), 'supa', 'cpp'
+        kernel: 'python' (autograd.Function, default), 'supa', 'cpp'
     """
 
     def __init__(self, in_channels: int, out_channels: int,

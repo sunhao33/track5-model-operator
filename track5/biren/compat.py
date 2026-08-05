@@ -136,22 +136,12 @@ def safe_irfftn(x_ft: torch.Tensor, s, dim=(-3, -2, -1)):
 
 class SupaComplexMatmul:
     """
-    SUPA-native complex batched matrix multiplication kernel.
+    SUPA-native complex batched matrix multiplication.
 
-    Calls torch_br.supa primitives (elementwise_mul, reduce_sum, fused_madd)
-    when SUPA is available. Falls back to standard PyTorch ops on CPU/CUDA.
+    Calls torch_br.supa primitives (elementwise_mul, reduce_sum) when
+    SUPA is available; falls back to standard PyTorch ops on CPU/CUDA.
 
-    Verified on Biren106M: element-wise ops execute correctly on GPU.
-    SUDNN matmul is not used; broadcast approach avoids SUDNN dependency.
-
-    Pattern (from ComplexMatmul2dFunction):
-      wr_t = wr.permute(1, 0, 2, 3).unsqueeze(0)    # align C_in dim
-      ac = (xr.unsqueeze(1) * wr_t).sum(dim=2)      # broadcast mul + reduce
-
-    SUPA mapping:
-      .unsqueeze() * .permute() -> supa.elementwise_mul()
-      .sum(dim=N)               -> supa.reduce_sum()
-      ac - bd / ad + bc         -> supa.fused_madd()
+    Verified on Biren106M (SDK 1.11.0.0.rc2).
     """
 
     @staticmethod

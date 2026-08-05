@@ -1,11 +1,10 @@
 """
 Visualization for PINN heat conduction results.
 
-Generates:
-  1. Predicted vs exact temperature field (contourf)
-  2. Error distribution
-  3. Training loss curves
-  4. Temperature profiles at y-slices
+Generates 3 figures:
+  1. temperature_field.png   — prediction vs exact vs error (contourf)
+  2. temperature_profiles.png — T(x) curves at y = 0.25, 0.5, 0.75
+  3. summary_card.png         — training loss + L2 error curves
 """
 
 import torch

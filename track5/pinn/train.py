@@ -1,9 +1,11 @@
 """
 PINN training for 2D steady-state heat conduction.
 
-Problem: nabla^2 T = 0 on [0,1]x[0,1]
-BC: T(x,0)=sin(pi*x), T(x,1)=0, T(0,y)=0, T(1,y)=0
-Analytical solution: T(x,y) = sin(pi*x) * sinh(pi*(1-y)) / sinh(pi)
+Laplace:  nabla^2 T = 0          (source_fn=None)
+Poisson:  nabla^2 T = f(x,y)     (source_fn=callable)
+
+Default BC: T(x,0)=sin(πx), T(x,1)=0, T(0,y)=0, T(1,y)=0
+Analytical solution: T(x,y) = sin(πx)·sinh(π(1-y))/sinh(π)
 """
 
 import torch
