@@ -4,8 +4,9 @@
 *.txt
 !requirements.txt
 !track5/pinn/*.png
-!track5/test_run.log
 __pycache__/
 *.pyc
+*.log
+!track5/pinn/training.log
 .DS_Store
 .claude/
