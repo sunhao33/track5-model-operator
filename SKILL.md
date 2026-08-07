@@ -78,19 +78,39 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 ## SUPA 算子映射
 
-核心 kernel 在 BIREN 环境通过 `torch_br.supa` 真实调用 SUPA 原语（不可用时自动 fallback）：
+核心 kernel 提供 **三层 SUPA 实现**（按优先级）：
 
-| PyTorch 操作 | SUPA 原语 | 用途 |
+| 层级 | 实现 | 编译 | 性能特征 |
+|------|------|------|----------|
+| 1. `.su` 原生 kernel | `biren/supa/complex_matmul.su` | brcc → .so | 单次 fused kernel launch, 零中间张量 |
+| 2. Python bridge | `supa.elementwise_mul` + `supa.reduce_sum` | — (JIT) | 两次 kernel launch, 一个中间张量 |
+| 3. PyTorch fallback | `(a * b).sum(dim=N)` | — (eager) | CPU/CUDA fallback |
+
+| PyTorch 操作 | SUPA 原语 | .su kernel |
 |---|---|---|
-| `.unsqueeze() * .permute()` | `supa.elementwise_mul` | 广播逐元素乘 |
-| `.sum(dim=N)` | `supa.reduce_sum` | 跨通道归约 |
-| `torch.autograd.grad` ×2 | `supa.autograd.batched_hessian` | PINN Laplacian |
+| `.unsqueeze() * .permute()` | `supa.elementwise_mul` | `complex_matmul_2d_forward` (fused) |
+| `.sum(dim=N)` | `supa.reduce_sum` | (内含于 fused kernel) |
+| `torch.autograd.grad` ×2 | `supa.autograd.batched_hessian` | `LaplacianStencilFunction` (stencil) / `LaplacianStencil2dCpp` (C++ ATen) |
 
-详见 `track5/biren/compat.py` 中 `SupaComplexMatmul` 和 `SupaLaplacianKernel` 类的完整实现。
+### Laplacian 多后端（PINN 核心算子）
+
+| 后端 | 实现 | 适用场景 |
+|------|------|----------|
+| `autograd` | 双重 `autograd.grad` — `LaplacianKernel.compute()` | 散点训练 (create_graph=True) |
+| `stencil` | `LaplacianStencilFunction(torch.autograd.Function)` — 5点差分 | 规则网格评估/推理 |
+| `cpp` | C++/ATen `pinn/cpp/laplacian.cpp` — `torch.extension` | BIREN/CUDA 加速 |
+| `supa` | `SupaLaplacianKernel` → `supa.autograd.batched_hessian` | BIREN GPU 原生 API |
+
+详见 `track5/biren/compat.py`、`biren/supa/complex_matmul.su` 和 `biren/supa/load_kernel.py`。
 
 ## torch.extension (C++)
 
-核心复数矩阵乘同时提供 **C++ torch.extension** 实现（`spectral_conv2d/cpp/complex_matmul.cpp`）：
+核心算子同时提供 **C++ torch.extension** 实现：
+
+| 算子 | C++ 源文件 | 编译 |
+|------|-----------|------|
+| ComplexMatmul (必选题) | `spectral_conv2d/cpp/complex_matmul.cpp` | `setup.py` (BuildExtension) |
+| LaplacianStencil (进阶题A) | `pinn/cpp/laplacian.cpp` | `setup.py` (BuildExtension) |
 
 | 组件 | 实现 |
 |------|------|
@@ -197,17 +217,24 @@ track5-model-operator/
 │       ├── setup.py              #   编译脚本
 │       └── complex_matmul_wrapper.py  #   Python wrapper + fallback
 ├── pinn/                     # [进阶题A] PINN 热传导
-│   ├── model.py              #   MLP + LaplacianKernel
+│   ├── model.py              #   MLP + LaplacianKernel + LaplacianStencilFunction
 │   ├── train.py              #   Adam + L-BFGS + 解析解
 │   ├── visualize.py          #   可视化生成
 │   ├── run_pinn.py           #   一键训练入口
 │   ├── pinn_model.pt         #   预训练权重 (L2=0.160%)
+│   ├── cpp/                  #   torch.extension (C++/ATen)
+│   │   ├── laplacian.cpp     #     C++ 5-point stencil kernel
+│   │   └── setup.py          #     编译脚本
 │   ├── temperature_field.png #   温度场对比图
 │   ├── temperature_profiles.png  #   截面剖面图
 │   └── summary_card.png      #   训练概览卡片
 ├── biren/                    # BIREN GPU 适配层
 │   ├── compat.py             #   环境检测 + FFT fallback + SUPA kernel 映射
-│   └── adaptation_guide.md   #   完整适配指南
+│   ├── adaptation_guide.md   #   完整适配指南
+│   └── supa/                 #   SUPA .su 原生 kernel
+│       ├── complex_matmul.su #     SUPA kernel 源码 (forward + backward, 2D + 3D)
+│       ├── load_kernel.py    #     brcc 编译 + ctypes 加载 + Python wrapper
+│       └── __init__.py
 ├── biren_test_results.md     # BIREN 实机测试结果
 ├── agent_logs/               # 12 段 Agent 交互日志
 │   ├── 01_operator_design.md

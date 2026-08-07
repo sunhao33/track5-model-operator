@@ -47,14 +47,21 @@ track5/
 │       ├── setup.py
 │       └── complex_matmul_wrapper.py
 ├── pinn/                          # [进阶题A] PINN 热传导
-│   ├── model.py                   #   MLP + LaplacianKernel (autograd.grad)
+│   ├── model.py                   #   MLP + LaplacianKernel + LaplacianStencilFunction
 │   ├── train.py                   #   Adam + L-BFGS + 解析解 + 误差计算
 │   ├── visualize.py               #   3 张可视化图生成
 │   ├── run_pinn.py                #   一键训练入口
-│   └── pinn_model.pt              #   预训练权重 (L2=0.160%)
+│   ├── pinn_model.pt              #   预训练权重 (L2=0.160%)
+│   └── cpp/                       #   torch.extension (C++/ATen)
+│       ├── laplacian.cpp          #     C++ 5-point stencil Laplacian kernel
+│       └── setup.py               #     编译脚本
 ├── biren/                         # BIREN GPU 适配层
 │   ├── compat.py                  #   环境检测 + FFT fallback + SUPA 原语
-│   └── adaptation_guide.md        #   完整适配指南
+│   ├── adaptation_guide.md        #   完整适配指南
+│   └── supa/                      #   SUPA .su 原生 kernel
+│       ├── complex_matmul.su      #     kernel 源码 (6 kernels, 2D+3D fwd/bwd)
+│       ├── load_kernel.py         #     brcc 编译 + ctypes 加载
+│       └── __init__.py
 ├── biren_test_results.md          # BIREN 实机测试结果
 ├── agent_logs/                    # 12 段 Agent 交互日志
 │   ├── 01_operator_design.md      #   算子 kernel 设计

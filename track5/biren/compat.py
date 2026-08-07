@@ -138,11 +138,28 @@ class SupaComplexMatmul:
     """
     SUPA-native complex batched matrix multiplication.
 
-    Calls torch_br.supa primitives (elementwise_mul, reduce_sum) when
-    SUPA is available; falls back to standard PyTorch ops on CPU/CUDA.
+    Three-tier dispatch (in priority order):
+      1. Compiled .su kernel (via brcc) — single fused kernel launch
+      2. torch_br.supa primitives (elementwise_mul, reduce_sum) — Python bridge
+      3. Standard PyTorch ops — CPU/CUDA fallback
 
     Verified on Biren106M (SDK 1.11.0.0.rc2).
     """
+
+    _compiled = None
+    _compiled_checked = False
+
+    @classmethod
+    def _get_compiled(cls):
+        """Lazy-load compiled SUPA kernel module. Cached after first attempt."""
+        if not cls._compiled_checked:
+            cls._compiled_checked = True
+            try:
+                from biren.supa.load_kernel import get_compiled_module, load_supa_kernels
+                cls._compiled = get_compiled_module() or load_supa_kernels()
+            except ImportError:
+                cls._compiled = None
+        return cls._compiled
 
     @staticmethod
     def _mul_reduce(a: torch.Tensor, b: torch.Tensor, dim: int) -> torch.Tensor:
@@ -166,11 +183,22 @@ class SupaComplexMatmul:
         bd = SupaComplexMatmul._mul_reduce(ai, bi, dim)
         ad = SupaComplexMatmul._mul_reduce(ar, bi, dim)
         bc = SupaComplexMatmul._mul_reduce(ai, br, dim)
-        # (a+bi)(c+di) = (ac-bd) + (ad+bc)i
         return ac - bd, ad + bc
 
     @staticmethod
     def forward_2d(x_real, x_imag, w_real, w_imag):
+        # Tier 1: compiled .su kernel (single fused launch, no intermediates)
+        km = SupaComplexMatmul._get_compiled()
+        if km is not None:
+            try:
+                return km.forward_2d(
+                    x_real.contiguous(), x_imag.contiguous(),
+                    w_real.contiguous(), w_imag.contiguous(),
+                )
+            except Exception:
+                pass  # fall through to Python bridge
+
+        # Tier 2/3: SUPA primitives or pure PyTorch
         wr_t = w_real.permute(1, 0, 2, 3).unsqueeze(0)
         wi_t = w_imag.permute(1, 0, 2, 3).unsqueeze(0)
         return SupaComplexMatmul._complex_mul_add(
@@ -178,6 +206,16 @@ class SupaComplexMatmul:
 
     @staticmethod
     def forward_3d(x_real, x_imag, w_real, w_imag):
+        km = SupaComplexMatmul._get_compiled()
+        if km is not None:
+            try:
+                return km.forward_3d(
+                    x_real.contiguous(), x_imag.contiguous(),
+                    w_real.contiguous(), w_imag.contiguous(),
+                )
+            except Exception:
+                pass
+
         wr_t = w_real.permute(1, 0, 2, 3, 4).unsqueeze(0)
         wi_t = w_imag.permute(1, 0, 2, 3, 4).unsqueeze(0)
         return SupaComplexMatmul._complex_mul_add(

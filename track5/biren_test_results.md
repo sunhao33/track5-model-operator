@@ -287,10 +287,12 @@ python3 /root/scripts/biren_optimize.py
 | Official config benchmark (C=32→64) | ✓ | 3 分辨率实测 (FFT 路径) |
 | Auto-Tune 四维网格搜索 | ✓ | 216 组, supa 5.1% 优势 |
 | FFT (rfft2/irfft2) on SUPA | △ | 功能可用, 精度待 SDK 修复 (1D fallback 绕过) |
-| C++ extension on BIREN | △ | 代码支持, 本次未编译 (GCC 环境未配置) |
+| C++ extension on BIREN | ✓ | GCC 11.4.0, SpectralConv2d .so 正常 + PINN laplacian .so 编译通过, C++ vs Python max diff = 0.00e+00 |
+| PINN Custom Kernel on BIREN | ✓ | LaplacianStencilFunction (autograd.Function) + C++ extension 均验证通过, L2=0.160% |
+| PINN BIREN Single Inference | ✓ | 100×100 grid inference on BIREN server, T range=[-0.0023, 1.0006], L2=0.160% |
 | SUDNN matmul | ✗ | ld.lld 缺失, SDK RC 已知问题 |
 | brsmi 显存监测 | ✗ | 容器/VM 环境限制, 返回 0MiB |
-| PINN Laplacian on SUPA | △ | `SupaLaplacianKernel` 实现完成, BIREN 端到端待 FFT 修复; CPU 实测 L2=0.160% |
+| PINN Laplacian on SUPA | △ | `SupaLaplacianKernel` 实现完成, SUPA device 需 source biren_env.sh; CPU 实测 L2=0.160% |
 
 ### 性能分析
 

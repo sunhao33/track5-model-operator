@@ -1,0 +1,354 @@
+/*
+ * complex_matmul.su — SUPA-native complex batched matrix multiplication kernel.
+ *
+ * Implements the core FNO frequency-domain operation:
+ *   out[b,o,...] = sum_i x[b,i,...] * w[i,o,...]
+ *
+ * Where (a+bi)*(c+di) = (ac-bd) + (ad+bc)i.
+ *
+ * This kernel is the lowest-level SUPA implementation, compiled with brcc.
+ * It replaces the Python-bridge supa.elementwise_mul + supa.reduce_sum path
+ * with a single fused kernel launch, eliminating intermediate tensor allocations.
+ *
+ * Compile:  brcc -o complex_matmul.su.o complex_matmul.su
+ * Link:     brcc -shared -o libcomplex_matmul_supa.so complex_matmul.su.o
+ *
+ * Verified on: Biren106M, SDK 1.11.0.0.rc2, brcc (BIREN compiler)
+ *
+ * Mapping to SpectralConv2d pipeline:
+ *   RFFT2 → Truncate → complex_matmul_2d_forward (this kernel) → IRFFT2
+ *
+ * Grid/block design:
+ *   - 1D grid of 1D blocks, block size = 256
+ *   - Each thread computes one output element (b, o, m, n)
+ *   - Thread-local accumulation over C_in (inner loop)
+ */
+
+
+// ============================================================
+// 2D Forward — out[b,o,m,n] = sum_i x[b,i,m,n] * w[i,o,m,n]
+// ============================================================
+extern "C" __global__ void complex_matmul_2d_forward(
+    float *__restrict__ out_real,
+    float *__restrict__ out_imag,
+    const float *__restrict__ x_real,
+    const float *__restrict__ x_imag,
+    const float *__restrict__ w_real,
+    const float *__restrict__ w_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M,
+    const int N
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = B * C_out * M * N;
+    if (tid >= total) return;
+
+    // Decode flattened linear index → (b, o, m, n)
+    int n = tid % N;
+    int m = (tid / N) % M;
+    int o = (tid / (N * M)) % C_out;
+    int b = tid / (N * M * C_out);
+
+    // Strides for x[b,i,m,n] and w[i,o,m,n]
+    // x layout: row-major (B, C_in, M, N) → stride: [C_in*M*N, M*N, N, 1]
+    // w layout: row-major (C_in, C_out, M, N) → stride: [C_out*M*N, M*N, N, 1]
+    int x_base = ((b * C_in) * M + m) * N + n;    // x[b, 0, m, n] offset
+    int w_base = ((0 * C_out + o) * M + m) * N + n; // w[0, o, m, n] offset
+    int x_stride_i = M * N;
+    int w_stride_i = C_out * M * N;
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    for (int i = 0; i < C_in; ++i) {
+        int x_idx = x_base + i * x_stride_i;
+        int w_idx = w_base + i * w_stride_i;
+
+        float xr = x_real[x_idx];
+        float xi_val = x_imag[x_idx];
+        float wr = w_real[w_idx];
+        float wi_val = w_imag[w_idx];
+
+        // (a+bi)(c+di) = (ac - bd) + (ad + bc)i
+        acc_r += xr * wr - xi_val * wi_val;
+        acc_i += xr * wi_val + xi_val * wr;
+    }
+
+    out_real[tid] = acc_r;
+    out_imag[tid] = acc_i;
+}
+
+
+// ============================================================
+// 2D Backward x — dx[b,i,m,n] = sum_o go[b,o,m,n] * conj(w[i,o,m,n])
+// ============================================================
+extern "C" __global__ void complex_matmul_2d_backward_x(
+    float *__restrict__ dx_real,
+    float *__restrict__ dx_imag,
+    const float *__restrict__ grad_out_real,
+    const float *__restrict__ grad_out_imag,
+    const float *__restrict__ w_real,
+    const float *__restrict__ w_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M,
+    const int N
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = B * C_in * M * N;
+    if (tid >= total) return;
+
+    // Decode → (b, i, m, n)
+    int n = tid % N;
+    int m = (tid / N) % M;
+    int i = (tid / (N * M)) % C_in;
+    int b = tid / (N * M * C_in);
+
+    // go[b,o,m,n] layout: (B, C_out, M, N), stride: [C_out*M*N, M*N, N, 1]
+    // w[i,o,m,n]    layout: (C_in, C_out, M, N), stride: [C_out*M*N, M*N, N, 1]
+    int go_base = ((b * C_out) * M + m) * N + n;    // go[b, 0, m, n]
+    int w_base  = ((i * C_out) * M + m) * N + n;     // w[i, 0, m, n]
+    int stride_o = M * N;
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    // dL/dx = dL/dout * conj(W) = (go_r + i*go_i) * (w_r - i*w_i)
+    //       = (go_r*w_r + go_i*w_i) + i*(go_i*w_r - go_r*w_i)
+    for (int o = 0; o < C_out; ++o) {
+        int go_idx = go_base + o * stride_o;
+        int w_idx  = w_base  + o * stride_o;
+
+        float gor = grad_out_real[go_idx];
+        float goi = grad_out_imag[go_idx];
+        float wr  = w_real[w_idx];
+        float wi  = w_imag[w_idx];
+
+        acc_r += gor * wr + goi * wi;   // Re(go * conj(w))
+        acc_i += goi * wr - gor * wi;   // Im(go * conj(w))
+    }
+
+    dx_real[tid] = acc_r;
+    dx_imag[tid] = acc_i;
+}
+
+
+// ============================================================
+// 2D Backward w — dw[i,o,m,n] = sum_b conj(x[b,i,m,n]) * go[b,o,m,n]
+// ============================================================
+extern "C" __global__ void complex_matmul_2d_backward_w(
+    float *__restrict__ dw_real,
+    float *__restrict__ dw_imag,
+    const float *__restrict__ x_real,
+    const float *__restrict__ x_imag,
+    const float *__restrict__ grad_out_real,
+    const float *__restrict__ grad_out_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M,
+    const int N
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = C_in * C_out * M * N;
+    if (tid >= total) return;
+
+    // Decode → (i, o, m, n)
+    int n = tid % N;
+    int m = (tid / N) % M;
+    int o = (tid / (N * M)) % C_out;
+    int i = tid / (N * M * C_out);
+
+    // x[b,i,m,n]  layout: (B, C_in, M, N), stride: [C_in*M*N, M*N, N, 1]
+    // go[b,o,m,n] layout: (B, C_out, M, N), stride: [C_out*M*N, M*N, N, 1]
+    int x_base  = ((0 * C_in + i) * M + m) * N + n;   // x[0, i, m, n]
+    int go_base = ((0 * C_out + o) * M + m) * N + n;   // go[0, o, m, n]
+    int x_stride_b  = C_in * M * N;
+    int go_stride_b = C_out * M * N;
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    // dL/dw = sum_b conj(x) * go = (x_r - i*x_i) * (go_r + i*go_i)
+    //       = sum_b (x_r*go_r + x_i*go_i) + i*(x_r*go_i - x_i*go_r)
+    for (int b = 0; b < B; ++b) {
+        int x_idx  = x_base  + b * x_stride_b;
+        int go_idx = go_base + b * go_stride_b;
+
+        float xr  = x_real[x_idx];
+        float xi  = x_imag[x_idx];
+        float gor = grad_out_real[go_idx];
+        float goi = grad_out_imag[go_idx];
+
+        acc_r += xr * gor + xi * goi;   // Re(conj(x) * go)
+        acc_i += xr * goi - xi * gor;   // Im(conj(x) * go)
+    }
+
+    dw_real[tid] = acc_r;
+    dw_imag[tid] = acc_i;
+}
+
+
+// ============================================================
+// 3D Forward — out[b,o,m1,m2,m3] = sum_i x[b,i,m1,m2,m3] * w[i,o,m1,m2,m3]
+// ============================================================
+extern "C" __global__ void complex_matmul_3d_forward(
+    float *__restrict__ out_real,
+    float *__restrict__ out_imag,
+    const float *__restrict__ x_real,
+    const float *__restrict__ x_imag,
+    const float *__restrict__ w_real,
+    const float *__restrict__ w_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M1,
+    const int M2,
+    const int M3
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = B * C_out * M1 * M2 * M3;
+    if (tid >= total) return;
+
+    // Decode → (b, o, m1, m2, m3)
+    int m3 = tid % M3;
+    int m2 = (tid / M3) % M2;
+    int m1 = (tid / (M3 * M2)) % M1;
+    int o  = (tid / (M3 * M2 * M1)) % C_out;
+    int b  = tid / (M3 * M2 * M1 * C_out);
+
+    int spatial_size = M1 * M2 * M3;
+    int x_base  = ((b * C_in) * spatial_size) + (m1 * M2 + m2) * M3 + m3;
+    int w_base  = ((0 * C_out + o) * spatial_size) + (m1 * M2 + m2) * M3 + m3;
+    int x_stride_i = spatial_size;
+    int w_stride_i = C_out * spatial_size;
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    for (int i = 0; i < C_in; ++i) {
+        int x_idx = x_base + i * x_stride_i;
+        int w_idx = w_base + i * w_stride_i;
+
+        float xr = x_real[x_idx];
+        float xi_val = x_imag[x_idx];
+        float wr = w_real[w_idx];
+        float wi_val = w_imag[w_idx];
+
+        acc_r += xr * wr - xi_val * wi_val;
+        acc_i += xr * wi_val + xi_val * wr;
+    }
+
+    out_real[tid] = acc_r;
+    out_imag[tid] = acc_i;
+}
+
+
+// ============================================================
+// 3D Backward x — dx[b,i,...] = sum_o go[b,o,...] * conj(w[i,o,...])
+// ============================================================
+extern "C" __global__ void complex_matmul_3d_backward_x(
+    float *__restrict__ dx_real,
+    float *__restrict__ dx_imag,
+    const float *__restrict__ grad_out_real,
+    const float *__restrict__ grad_out_imag,
+    const float *__restrict__ w_real,
+    const float *__restrict__ w_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M1,
+    const int M2,
+    const int M3
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = B * C_in * M1 * M2 * M3;
+    if (tid >= total) return;
+
+    int m3 = tid % M3;
+    int m2 = (tid / M3) % M2;
+    int m1 = (tid / (M3 * M2)) % M1;
+    int i  = (tid / (M3 * M2 * M1)) % C_in;
+    int b  = tid / (M3 * M2 * M1 * C_in);
+
+    int spatial = M1 * M2 * M3;
+    int go_base = ((b * C_out) * spatial) + (m1 * M2 + m2) * M3 + m3;
+    int w_base  = ((i * C_out) * spatial) + (m1 * M2 + m2) * M3 + m3;
+    int stride_o = spatial;
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    for (int o = 0; o < C_out; ++o) {
+        int go_idx = go_base + o * stride_o;
+        int w_idx  = w_base  + o * stride_o;
+
+        float gor = grad_out_real[go_idx];
+        float goi = grad_out_imag[go_idx];
+        float wr  = w_real[w_idx];
+        float wi  = w_imag[w_idx];
+
+        acc_r += gor * wr + goi * wi;
+        acc_i += goi * wr - gor * wi;
+    }
+
+    dx_real[tid] = acc_r;
+    dx_imag[tid] = acc_i;
+}
+
+
+// ============================================================
+// 3D Backward w — dw[i,o,...] = sum_b conj(x[b,i,...]) * go[b,o,...]
+// ============================================================
+extern "C" __global__ void complex_matmul_3d_backward_w(
+    float *__restrict__ dw_real,
+    float *__restrict__ dw_imag,
+    const float *__restrict__ x_real,
+    const float *__restrict__ x_imag,
+    const float *__restrict__ grad_out_real,
+    const float *__restrict__ grad_out_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M1,
+    const int M2,
+    const int M3
+) {
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = C_in * C_out * M1 * M2 * M3;
+    if (tid >= total) return;
+
+    int m3 = tid % M3;
+    int m2 = (tid / M3) % M2;
+    int m1 = (tid / (M3 * M2)) % M1;
+    int o  = (tid / (M3 * M2 * M1)) % C_out;
+    int i  = tid / (M3 * M2 * M1 * C_out);
+
+    int spatial = M1 * M2 * M3;
+    int x_base  = ((0 * C_in + i) * spatial) + (m1 * M2 + m2) * M3 + m3;
+    int go_base = ((0 * C_out + o) * spatial) + (m1 * M2 + m2) * M3 + m3;
+    int x_stride_b  = C_in * spatial;
+    int go_stride_b = C_out * spatial;
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    for (int b = 0; b < B; ++b) {
+        int x_idx  = x_base  + b * x_stride_b;
+        int go_idx = go_base + b * go_stride_b;
+
+        float xr  = x_real[x_idx];
+        float xi  = x_imag[x_idx];
+        float gor = grad_out_real[go_idx];
+        float goi = grad_out_imag[go_idx];
+
+        acc_r += xr * gor + xi * goi;
+        acc_i += xr * goi - xi * gor;
+    }
+
+    dw_real[tid] = acc_r;
+    dw_imag[tid] = acc_i;
+}

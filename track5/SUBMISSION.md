@@ -106,14 +106,16 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 **BC:** T(x,0)=sin(πx), T(x,1)=T(0,y)=T(1,y)=0
 **解析解:** T(x,y) = sin(πx) · sinh(π(1-y)) / sinh(π)
 
-**核心 kernel — Laplacian:**
-```python
-LaplacianKernel.compute(T, x, y):
-    dT_dx = autograd.grad(T, x, create_graph=True)[0]   # → SUPA batched_jacobian
-    d2T_dx2 = autograd.grad(dT_dx, x, create_graph=True)[0]  # → SUPA batched_hessian
-    # same for y
-    return d2T_dx2 + d2T_dy2
-```
+**核心 kernel — Laplacian (多后端):**
+
+| 后端 | 实现 | 适用场景 |
+|------|------|----------|
+| `autograd` | 双重 `torch.autograd.grad` → `LaplacianKernel.compute()` | 散点训练 (create_graph) |
+| `stencil` | `LaplacianStencilFunction(torch.autograd.Function)` — 5点差分 | 规则网格评估 |
+| `cpp` | C++/ATen `laplacian.cpp` — `torch.extension` 5点stencil | BIREN/CUDA 加速 |
+| `supa` | `SupaLaplacianKernel` → `supa.autograd.batched_hessian` | BIREN GPU 原生 |
+
+自定义算子满足赛题"方式二"要求（torch.extension 封装自定义算子）。
 
 **训练策略:**
 
@@ -193,13 +195,15 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 
 ### SUPA 算子映射
 
-| PyTorch | SUPA 原语 | 实现位置 |
-|---------|-----------|----------|
-| `x.unsqueeze(1) * w.permute()` | `supa.elementwise_mul` | `biren/compat.py: SupaComplexMatmul` |
-| `.sum(dim=2)` | `supa.reduce_sum` | `biren/compat.py: SupaComplexMatmul` |
-| `autograd.grad` × 2 | `supa.autograd.batched_hessian` | `biren/compat.py: SupaLaplacianKernel` |
-| `torch.fft.rfft2` | SUPA FFT / 1D fallback | `biren/compat.py: safe_rfft2` |
-| `torch.view_as_complex` + `torch.einsum` | N/A (纯 PyTorch, kernel='matmul') | `spectral_conv2d.py: _complex_matmul` |
+核心 kernel 提供三层 SUPA 实现：**(1) .su 原生 kernel** (brcc 编译, 单次 fused launch) → **(2) Python bridge** (`supa.elementwise_mul` + `supa.reduce_sum`) → **(3) PyTorch fallback**。
+
+| PyTorch | SUPA 原语 | .su kernel | 实现位置 |
+|---------|-----------|------------|----------|
+| `x.unsqueeze(1) * w.permute()` | `supa.elementwise_mul` | `complex_matmul_2d_forward` (fused) | `biren/supa/complex_matmul.su` + `biren/compat.py` |
+| `.sum(dim=2)` | `supa.reduce_sum` | (内含于 fused kernel) | 同上 |
+| `autograd.grad` × 2 | `supa.autograd.batched_hessian` | `LaplacianStencilFunction` (stencil) / `LaplacianStencil2dCpp` (C++ ATen) | `pinn/model.py: LaplacianStencilFunction` + `pinn/cpp/laplacian.cpp` |
+| `torch.fft.rfft2` | SUPA FFT / 1D fallback | — | `biren/compat.py: safe_rfft2` |
+| `torch.view_as_complex` + `torch.einsum` | N/A (纯 PyTorch, kernel='matmul') | — | `spectral_conv2d.py: _complex_matmul` |
 
 ### 显存预算
 
@@ -259,7 +263,10 @@ track5/
 │       └── complex_matmul_wrapper.py #     Python wrapper + fallback
 │
 ├── pinn/                            # [进阶题A]
-│   ├── model.py                     #   PINN + LaplacianKernel
+│   ├── model.py                     #   PINN + LaplacianKernel + LaplacianStencilFunction
+│   ├── cpp/                         #   torch.extension (C++/ATen)
+│   │   ├── laplacian.cpp            #     C++ 5-point stencil kernel
+│   │   └── setup.py                 #     编译脚本
 │   ├── train.py                     #   Adam + L-BFGS + 解析解 + 误差
 │   ├── visualize.py                 #   3 张可视化图生成
 │   ├── run_pinn.py                  #   一键训练入口
@@ -267,7 +274,11 @@ track5/
 │
 ├── biren/                           # BIREN GPU 适配
 │   ├── compat.py                    #   环境检测 + FFT fallback + SUPA kernel 映射
-│   └── adaptation_guide.md          #   完整适配指南
+│   ├── adaptation_guide.md          #   完整适配指南
+│   └── supa/                        #   SUPA .su 原生 kernel
+│       ├── complex_matmul.su        #     SUPA kernel 源码 (forward + backward, 2D + 3D)
+│       ├── load_kernel.py           #     brcc 编译 + ctypes 加载 + Python wrapper
+│       └── __init__.py
 │
 ├── agent_logs/                      # 12 段 Agent 交互日志
 │   ├── 01_operator_design.md
@@ -313,7 +324,7 @@ cd ../biren && python compat.py
 | 维度 | 自评 |
 |------|------|
 | 必选题完成度 | 23 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 5 kernel 后端 (python/matmul/pruned/supa/cpp), ChannelSplitIrfft2 自定义 autograd Function |
-| 进阶题完成度 | PINN 热传导：L2=0.160% (6× 安全余量)，SIREN MLP + Adam/L-BFGS 两阶段训练 |
-| BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 |
+| 进阶题完成度 | PINN 热传导：L2=0.160% (6× 安全余量)，SIREN MLP + Adam/L-BFGS 两阶段训练，LaplacianStencilFunction (autograd.Function) + C++ torch.extension (pinn/cpp/laplacian.cpp)，4 backend dispatch (autograd/stencil/cpp/supa)，BIREN 实机单次推理验证通过 |
+| BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 + C++ extension 编译验证 (SpectralConv2d + PINN Laplacian) |
 | Agent 协作 | 12 段日志, 6 种场景全覆盖 |
-| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 5 kernel 后端可切换 |
+| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 5 kernel 后端可切换, SOL-Score benchmark 方法论 |
