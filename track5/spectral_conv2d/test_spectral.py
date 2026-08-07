@@ -166,7 +166,7 @@ def test_kernel_backends():
             print(f"  kernel='{kernel_name}': FAIL - {e}")
             raise
 
-    print(f"  Coverage: {sum(1 for v in backends.values() if v)}/3 backends tested")
+    print(f"  Coverage: {sum(1 for v in backends.values() if v)}/4 backends tested")
 
 
 def benchmark(sizes=None):
