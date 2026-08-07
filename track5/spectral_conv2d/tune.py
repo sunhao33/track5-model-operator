@@ -28,7 +28,7 @@ DEVICE = _detect_device()
 
 
 def _detect_kernels():
-    kernels = ['python', 'matmul']  # matmul always available (pure PyTorch)
+    kernels = ['python', 'matmul', 'pruned']  # matmul/pruned always available (pure PyTorch)
     try:
         import torch_br.supa as supa
         if supa.is_available():
@@ -113,9 +113,12 @@ def main():
                             continue
                         for kernel_name in kernels:
                             try:
+                                kwargs = {}
+                                if kernel_name == 'pruned':
+                                    kwargs = {'H': hw, 'W': hw}
                                 model = SpectralConv2d(
                                     cin, cout, modes, modes,
-                                    kernel=kernel_name,
+                                    kernel=kernel_name, **kwargs,
                                 ).to(DEVICE)
                                 x = torch.randn(b, cin, hw, hw, device=DEVICE)
 

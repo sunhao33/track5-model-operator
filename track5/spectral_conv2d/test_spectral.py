@@ -7,6 +7,8 @@ Tests:
   3. 2D Gradient backpropagation + gradcheck
   4. 3D SpectralConv3d: forward, backward, gradcheck, edge cases
      (batch=1, modes=1, modes=D//2, non-cubic, large-C, einsum ref)
+  4b. 2D SpectralConv2d edge cases (batch=1, modes=1, Nyquist,
+      non-power-of-2, large-C, single-channel, ChannelSplitIrfft2 path)
   5. Kernel backend coverage (python/matmul/supa/cpp/pruned)
   6. Pruned DFT accuracy (forward+inverse vs rfft2/irfft2 reference)
   7. Performance benchmark (64x64, 128x128, 256x256)
@@ -277,6 +279,84 @@ def test_kernel_backends():
     print(f"  Coverage: {sum(1 for v in backends.values() if v)}/{len(backends)} backends tested")
 
 
+def test_2d_boundary():
+    """2D SpectralConv2d edge cases — mirrors 3D boundary coverage."""
+    print("=" * 60)
+    print("Test 4b: 2D SpectralConv2d edge cases")
+
+    # Edge case 1: batch=1
+    print("  1. batch=1:")
+    conv = SpectralConv2d(3, 4, modes1=8, modes2=8)
+    x = torch.randn(1, 3, 32, 32, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (1, 4, 32, 32)
+    y.sum().backward()
+    assert x.grad is not None
+    print(f"     shape={list(y.shape)}  [OK]")
+
+    # Edge case 2: modes=1 (single frequency mode)
+    print("  2. modes=1:")
+    conv = SpectralConv2d(3, 4, modes1=1, modes2=1)
+    x = torch.randn(2, 3, 32, 32, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (2, 4, 32, 32)
+    y.sum().backward()
+    assert x.grad is not None and not torch.isnan(x.grad).any()
+    print(f"     shape={list(y.shape)}  [OK]")
+
+    # Edge case 3: modes=H//2 (Nyquist limit)
+    print("  3. modes=H//2 (Nyquist):")
+    conv = SpectralConv2d(2, 3, modes1=8, modes2=8)
+    x = torch.randn(2, 2, 16, 16, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (2, 3, 16, 16)
+    y.sum().backward()
+    assert x.grad is not None
+    print(f"     shape={list(y.shape)}  [OK]")
+
+    # Edge case 4: non-power-of-2 spatial (e.g. 30×40)
+    print("  4. non-power-of-2 (30×40):")
+    conv = SpectralConv2d(2, 3, modes1=5, modes2=6)
+    x = torch.randn(2, 2, 30, 40, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (2, 3, 30, 40)
+    y.sum().backward()
+    assert x.grad is not None
+    print(f"     shape={list(y.shape)}  [OK]")
+
+    # Edge case 5: large channels (16→32)
+    print("  5. large channels (16→32):")
+    conv = SpectralConv2d(16, 32, modes1=8, modes2=8)
+    x = torch.randn(1, 16, 32, 32, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (1, 32, 32, 32)
+    y.sum().backward()
+    assert x.grad is not None and not torch.isnan(x.grad).any()
+    print(f"     shape={list(y.shape)}  [OK]")
+
+    # Edge case 6: single channel in/out
+    print("  6. single channel (1→1):")
+    conv = SpectralConv2d(1, 1, modes1=4, modes2=4)
+    x = torch.randn(2, 1, 16, 16, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (2, 1, 16, 16)
+    y.sum().backward()
+    assert x.grad is not None
+    print(f"     shape={list(y.shape)}  [OK]")
+
+    # Edge case 7: triggers ChannelSplitIrfft2 path (C_out>16, H*W>=256*256)
+    print("  7. ChannelSplitIrfft2 path (C=8→32, 256×256):")
+    conv = SpectralConv2d(8, 32, modes1=12, modes2=12)
+    x = torch.randn(1, 8, 256, 256, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (1, 32, 256, 256)
+    y.sum().backward()
+    assert x.grad is not None and not torch.isnan(x.grad).any()
+    print(f"     shape={list(y.shape)}  [OK]")
+
+    print("  All 2D boundary tests passed\n")
+
+
 def test_pruned_dft_accuracy():
     """Verify pruned DFT matrices match rfft2/irfft2 reference."""
     print("=" * 60)
@@ -382,6 +462,7 @@ if __name__ == '__main__':
     test_relative_error()
     test_backward()
     test_3d()
+    test_2d_boundary()
     test_kernel_backends()
     test_pruned_dft_accuracy()
     benchmark()
