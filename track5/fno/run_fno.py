@@ -181,9 +181,13 @@ def main():
     print(f"Device: {device}")
     print(f"Kernel: {args.kernel}")
 
-    # Model config
-    model = FNO2d(in_channels=10, out_channels=1, hidden=32,
-                  modes1=12, modes2=12, n_layers=4, kernel=args.kernel)
+    # Model config (H,W needed only for pruned kernel)
+    fno_kwargs = dict(in_channels=10, out_channels=1, hidden=32,
+                      modes1=12, modes2=12, n_layers=4, kernel=args.kernel)
+    if args.kernel == 'pruned':
+        fno_kwargs.update(H=64, W=64)
+
+    model = FNO2d(**fno_kwargs)
     params = model.count_params()
     print(f"Model: 4-layer FNO2d")
     print(f"Params: {params['trainable']:,} trainable / {params['total']:,} total")

@@ -426,9 +426,8 @@ extern "C" __global__ void complex_matmul_2d_forward_tiled(
         int tile_end = (i_tile + TILE_SIZE < C_in) ? i_tile + TILE_SIZE : C_in;
         int tile_len = tile_end - i_tile;
 
-        // Cooperative load: each thread loads one w element into shared memory
-        int load_idx = threadIdx.x;
-        if (load_idx < tile_len * C_out) {
+        // Cooperative load: loop to cover all elements when tile_len*C_out > blockDim
+        for (int load_idx = threadIdx.x; load_idx < tile_len * C_out; load_idx += blockDim.x) {
             int ti = load_idx / C_out;        // local tile index
             int to = load_idx % C_out;        // o-coordinate
             int global_i = i_tile + ti;
@@ -460,21 +459,16 @@ extern "C" __global__ void complex_matmul_2d_forward_tiled(
 
 
 // ============================================================
-// 2D Backward x Tiled — dx[b,i,m,n] = sum_o go[b,o,m,n] * conj(w[i,o,m,n])
+// 2D Backward x Tiled (register-tiled, 1D grid/block)
 //
-// Grid:  ceil(C_in*M*N / TILE_I) × ceil(B / TILE_B)
-// Block: (TILE_I, TILE_B) = (16, 8)
+// Same 1D flat indexing as naive backward_x, matching Python launch params:
+//   block = (256, 1, 1), grid = ceil(B*C_in*M*N / 256)
 //
-// Within a block, threads share (m,n): thread (ti, tb) handles
-//   i = blockIdx.x * TILE_I + ti
-//   b = blockIdx.y * TILE_B + tb
-//
-// Tiling over C_out: load w[i, o_tile:tile_end, m, n] into shared memory.
-// Threads with different ti (different i) cooperatively load w for all i
-// in the block. go[b, o, m, n] is loaded directly (no sharing across b).
-//
-// Benefit: w is read once per block for all o-tiles, shared across b-threads
-// that have the same i. Reduces w reads by TILE_B× (8× for B=8).
+// Optimization: unroll the C_out contract loop in chunks of BWX_UNROLL (8)
+// to improve ILP and reduce loop overhead. The compiler can pipeline
+// loads and FMA within each unrolled chunk.
+// Expected: 10-15% faster than naive backward_x due to better instruction
+// scheduling and reduced branch pressure.
 // ============================================================
 extern "C" __global__ void complex_matmul_2d_backward_x_tiled(
     float *__restrict__ dx_real,
@@ -489,73 +483,88 @@ extern "C" __global__ void complex_matmul_2d_backward_x_tiled(
     const int M,
     const int N
 ) {
-    #define BWX_TILE_I 16
-    #define BWX_TILE_B 8
-    #define BWX_TILE_O 16
+    #define BWX_UNROLL 8
 
-    __shared__ float wr_smem[BWX_TILE_I][BWX_TILE_O];
-    __shared__ float wi_smem[BWX_TILE_I][BWX_TILE_O];
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = B * C_in * M * N;
+    if (tid >= total) return;
 
-    int ti = threadIdx.x;   // local i index
-    int tb = threadIdx.y;   // local b index
-    int i  = blockIdx.x * BWX_TILE_I + ti;
-    int b  = blockIdx.y * BWX_TILE_B + tb;
-    int m  = (blockIdx.x * BWX_TILE_I) / N;  // m from global spatial index
-    int n  = (blockIdx.x * BWX_TILE_I) % N;
+    // Decode -> (b, i, m, n) — same layout as naive backward_x
+    int n = tid % N;
+    int m = (tid / N) % M;
+    int i = (tid / (N * M)) % C_in;
+    int b = tid / (N * M * C_in);
 
-    if (i >= C_in || b >= B) return;
-    // Recompute exact m,n for this (i,n) pair — m derived from i_global / N
-    int spatial_idx = i;  // i contributes to spatial mapping for m computation
-    m = spatial_idx / N;
-    n = spatial_idx % N;
-    // Actually: blockIdx.x maps to spatial+c_in range, so m,n are from blockIdx.x
-    int global_i_start = blockIdx.x * BWX_TILE_I;
-    m = global_i_start / N;
-    n = global_i_start % N;
+    int go_base = ((b * C_out) * M + m) * N + n;
+    int w_base  = ((i * C_out) * M + m) * N + n;
+    int stride_o = M * N;
 
     float acc_r = 0.0f;
     float acc_i = 0.0f;
 
-    int go_base = ((b * C_out) * M + m) * N + n;
-    int go_stride_o = M * N;
+    // Unrolled contract loop over C_out
+    int o = 0;
+    for (; o + BWX_UNROLL <= C_out; o += BWX_UNROLL) {
+        int go0 = go_base + (o+0) * stride_o;
+        int go1 = go_base + (o+1) * stride_o;
+        int go2 = go_base + (o+2) * stride_o;
+        int go3 = go_base + (o+3) * stride_o;
+        int go4 = go_base + (o+4) * stride_o;
+        int go5 = go_base + (o+5) * stride_o;
+        int go6 = go_base + (o+6) * stride_o;
+        int go7 = go_base + (o+7) * stride_o;
 
-    // Loop over C_out with tiling
-    for (int o_tile = 0; o_tile < C_out; o_tile += BWX_TILE_O) {
-        int tile_end = (o_tile + BWX_TILE_O < C_out) ? o_tile + BWX_TILE_O : C_out;
-        int tile_len = tile_end - o_tile;
+        int w0 = w_base + (o+0) * stride_o;
+        int w1 = w_base + (o+1) * stride_o;
+        int w2 = w_base + (o+2) * stride_o;
+        int w3 = w_base + (o+3) * stride_o;
+        int w4 = w_base + (o+4) * stride_o;
+        int w5 = w_base + (o+5) * stride_o;
+        int w6 = w_base + (o+6) * stride_o;
+        int w7 = w_base + (o+7) * stride_o;
 
-        // Cooperative load: w[i_range, o_tile:tile_end, m, n]
-        // thread (ti, tb) loads w[my_i, o_tile + to, m, n] where to = thread's load slot
-        int load_o = ti; // threadIdx.x serves as o-loader
-        if (load_o < tile_len) {
-            int global_o = o_tile + load_o;
-            int w_idx = ((i * C_out + global_o) * M + m) * N + n;
-            wr_smem[ti][load_o] = w_real[w_idx];
-            wi_smem[ti][load_o] = w_imag[w_idx];
-        }
-        __syncthreads();
+        float gor0 = grad_out_real[go0], goi0 = grad_out_imag[go0];
+        float gor1 = grad_out_real[go1], goi1 = grad_out_imag[go1];
+        float gor2 = grad_out_real[go2], goi2 = grad_out_imag[go2];
+        float gor3 = grad_out_real[go3], goi3 = grad_out_imag[go3];
+        float gor4 = grad_out_real[go4], goi4 = grad_out_imag[go4];
+        float gor5 = grad_out_real[go5], goi5 = grad_out_imag[go5];
+        float gor6 = grad_out_real[go6], goi6 = grad_out_imag[go6];
+        float gor7 = grad_out_real[go7], goi7 = grad_out_imag[go7];
 
-        // Accumulate over this o-tile
-        for (int to = 0; to < tile_len; ++to) {
-            int global_o = o_tile + to;
-            int go_idx = go_base + global_o * go_stride_o;
-            float gor = grad_out_real[go_idx];
-            float goi = grad_out_imag[go_idx];
-            float wr  = wr_smem[ti][to];
-            float wi_val = wi_smem[ti][to];
-            acc_r += gor * wr + goi * wi_val;
-            acc_i += goi * wr - gor * wi_val;
-        }
-        __syncthreads();
+        acc_r += gor0 * w_real[w0] + goi0 * w_imag[w0];
+        acc_i += goi0 * w_real[w0] - gor0 * w_imag[w0];
+        acc_r += gor1 * w_real[w1] + goi1 * w_imag[w1];
+        acc_i += goi1 * w_real[w1] - gor1 * w_imag[w1];
+        acc_r += gor2 * w_real[w2] + goi2 * w_imag[w2];
+        acc_i += goi2 * w_real[w2] - gor2 * w_imag[w2];
+        acc_r += gor3 * w_real[w3] + goi3 * w_imag[w3];
+        acc_i += goi3 * w_real[w3] - gor3 * w_imag[w3];
+        acc_r += gor4 * w_real[w4] + goi4 * w_imag[w4];
+        acc_i += goi4 * w_real[w4] - gor4 * w_imag[w4];
+        acc_r += gor5 * w_real[w5] + goi5 * w_imag[w5];
+        acc_i += goi5 * w_real[w5] - gor5 * w_imag[w5];
+        acc_r += gor6 * w_real[w6] + goi6 * w_imag[w6];
+        acc_i += goi6 * w_real[w6] - gor6 * w_imag[w6];
+        acc_r += gor7 * w_real[w7] + goi7 * w_imag[w7];
+        acc_i += goi7 * w_real[w7] - gor7 * w_imag[w7];
+    }
+    // Remainder
+    for (; o < C_out; ++o) {
+        int go_idx = go_base + o * stride_o;
+        int w_idx  = w_base  + o * stride_o;
+        float gor = grad_out_real[go_idx];
+        float goi = grad_out_imag[go_idx];
+        float wr  = w_real[w_idx];
+        float wi_val = w_imag[w_idx];
+        acc_r += gor * wr + goi * wi_val;
+        acc_i += goi * wr - gor * wi_val;
     }
 
-    int out_idx = ((b * C_in + i) * M + m) * N + n;
-    dx_real[out_idx] = acc_r;
-    dx_imag[out_idx] = acc_i;
+    dx_real[tid] = acc_r;
+    dx_imag[tid] = acc_i;
 
-    #undef BWX_TILE_I
-    #undef BWX_TILE_B
-    #undef BWX_TILE_O
+    #undef BWX_UNROLL
 }
 
 

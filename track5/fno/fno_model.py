@@ -20,10 +20,11 @@ class FNOBlock2d(nn.Module):
     """Single FNO block: SpectralConv + Linear skip + GELU."""
 
     def __init__(self, channels: int, modes1: int, modes2: int,
-                 kernel: str = 'matmul'):
+                 kernel: str = 'matmul', H: int = 0, W: int = 0):
         super().__init__()
+        kwargs = {'H': H, 'W': W} if kernel == 'pruned' else {}
         self.spectral = SpectralConv2d(channels, channels, modes1, modes2,
-                                       kernel=kernel)
+                                       kernel=kernel, **kwargs)
         self.skip = nn.Conv2d(channels, channels, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -41,15 +42,18 @@ class FNO2d(nn.Module):
         modes1, modes2: Fourier mode count per spatial dim
         n_layers:     number of FNO blocks (default 4, per Li et al.)
         kernel:       backend for SpectralConv2d
+        H, W:         spatial dims (required only for kernel='pruned')
     """
 
     def __init__(self, in_channels: int = 10, out_channels: int = 1,
                  hidden: int = 32, modes1: int = 12, modes2: int = 12,
-                 n_layers: int = 4, kernel: str = 'matmul'):
+                 n_layers: int = 4, kernel: str = 'matmul',
+                 H: int = 0, W: int = 0):
         super().__init__()
+        self.H, self.W = H, W
         self.fc_in = nn.Linear(in_channels, hidden)
         self.blocks = nn.ModuleList([
-            FNOBlock2d(hidden, modes1, modes2, kernel)
+            FNOBlock2d(hidden, modes1, modes2, kernel, H=H, W=W)
             for _ in range(n_layers)
         ])
         self.fc_out = nn.Linear(hidden, out_channels)
