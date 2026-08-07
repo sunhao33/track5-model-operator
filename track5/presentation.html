@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Track 5: Model & Operator — 壁仞飞翔杯</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --accent: #6366f1;
+    --green: #10b981; --amber: #f59e0b; --text: #e2e8f0;
+    --muted: #94a3b8; --border: #334155;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  .slide { min-height: 100vh; display:flex; flex-direction:column; justify-content:center; align-items:center; padding: 60px 80px; page-break-after: always; border-bottom: 1px solid var(--border); }
+  h1 { font-size: 3rem; background: linear-gradient(135deg, #818cf8, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 20px; }
+  h2 { font-size: 2rem; color: #818cf8; margin-bottom: 30px; }
+  h3 { font-size: 1.2rem; color: var(--muted); margin-bottom: 24px; font-weight: 400; }
+  .sub { color: var(--muted); font-size: 1.1rem; margin-top: 10px; }
+  .badge { display:inline-block; padding: 4px 12px; border-radius: 20px; font-size: 0.85rem; margin: 4px; }
+  .badge-g { background: #065f46; color: #6ee7b7; }
+  .badge-b { background: #1e3a5f; color: #93c5fd; }
+  .badge-p { background: #4c1d95; color: #c4b5fd; }
+  .grid { display:grid; gap:24px; width:100%; max-width: 960px; }
+  .grid-2 { grid-template-columns: 1fr 1fr; }
+  .grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+  .grid-4 { grid-template-columns: repeat(4, 1fr); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 28px; }
+  .card h4 { color: #818cf8; margin-bottom: 12px; font-size: 1.1rem; }
+  .card p, .card li { color: var(--muted); line-height: 1.7; font-size: 0.95rem; }
+  .card ul { list-style: none; padding: 0; }
+  .card li::before { content: "▸ "; color: var(--accent); }
+  .big-num { font-size: 3rem; font-weight: 700; background: linear-gradient(135deg, #818cf8, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  table { width:100%; border-collapse:collapse; margin-top: 12px; }
+  th { background: var(--border); color: var(--text); padding: 10px 14px; text-align: left; font-size: 0.9rem; }
+  td { padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 0.9rem; color: var(--muted); }
+  .check { color: var(--green); }
+  code { background: #0f172a; padding: 2px 6px; border-radius: 4px; font-size: 0.85rem; color: #c4b5fd; }
+  .pipe { padding: 20px 30px; background: #0f172a; border-radius: 8px; border-left: 3px solid var(--accent); font-family: 'Consolas', monospace; font-size: 0.85rem; line-height: 1.8; margin: 16px 0; }
+  .footer { margin-top: 16px; color: var(--muted); font-size: 0.8rem; }
+  @media print { .slide { min-height: auto; page-break-after: always; padding: 40px 60px; } }
+</style>
+</head>
+<body>
+
+<!-- Slide 1: Title -->
+<div class="slide" style="text-align:center">
+  <h1>Track 5 — Model & Operator</h1>
+  <h3>赛道五 · 壁仞飞翔杯 · 模型与算子</h3>
+  <div style="margin:24px 0">
+    <span class="badge badge-g">SpectralConv2d 必选题</span>
+    <span class="badge badge-b">PINN 进阶题A</span>
+    <span class="badge badge-p">FNO 端到端</span>
+  </div>
+  <div class="sub">书生国智科探挑战赛 · 上海人工智能实验室 × 壁仞科技</div>
+  <div class="sub" style="margin-top:8px">sunhao33 · 2026-08</div>
+  <div style="margin-top:32px; display:flex; gap:40px">
+    <div style="text-align:center"><div class="big-num">12</div><div style="color:var(--muted)">Agent 日志</div></div>
+    <div style="text-align:center"><div class="big-num">5</div><div style="color:var(--muted)">Kernel 后端</div></div>
+    <div style="text-align:center"><div class="big-num">8/8</div><div style="color:var(--muted)">测试通过</div></div>
+    <div style="text-align:center"><div class="big-num">0.118%</div><div style="color:var(--muted)">PINN L2</div></div>
+  </div>
+</div>
+
+<!-- Slide 2: SpectralConv2d -->
+<div class="slide">
+  <h2>SpectralConv2d — FNO 频域卷积算子</h2>
+  <h3>必选题 · 5 后端可切换 · 2D+3D 双版本 · torch.autograd.Function</h3>
+  <div class="grid grid-2">
+    <div class="card">
+      <h4>Pipeline</h4>
+      <div class="pipe">
+        Input (B,C_in,H,W)<br>
+        ▼ torch.fft.rfft2<br>
+        ▼ Truncate [modes1, modes2]<br>
+        ▼ ComplexMatmul2dFunction.apply()<br>
+        ▼ Zero-pad + irfft2<br>
+        Output (B,C_out,H,W)
+      </div>
+    </div>
+    <div class="card">
+      <h4>5 Kernel 后端</h4>
+      <table>
+        <tr><th>后端</th><th>实现</th><th>特点</th></tr>
+        <tr><td>python</td><td>autograd.Function</td><td>广播乘+reduce_sum → SUPA映射</td></tr>
+        <tr><td>matmul</td><td>torch.einsum</td><td>零中间张量</td></tr>
+        <tr><td>pruned</td><td>DFT矩阵乘</td><td>绕过FFT, 小规模CPU</td></tr>
+        <tr><td>supa</td><td>torch_br.supa</td><td>BIREN原生API</td></tr>
+        <tr><td>cpp</td><td>C++/ATen</td><td>torch.extension</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>测试结果 (8/8 PASS)</h4>
+      <table>
+        <tr><th>测试</th><th>结果</th></tr>
+        <tr><td>相对误差 vs einsum</td><td class="check">1.15e-07</td></tr>
+        <tr><td>梯度 + gradcheck</td><td class="check">通过 (atol=1e-4)</td></tr>
+        <tr><td>3D 前向</td><td class="check">Shape OK</td></tr>
+        <tr><td>Kernel 多后端</td><td class="check">python/supa/matmul ✓</td></tr>
+        <tr><td>Pruned DFT 精度</td><td class="check">vs rfft2 对齐</td></tr>
+        <tr><td>边界 + ChannelSplitIrfft2</td><td class="check">28ms 超越标杆 34.5ms</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>性能 (CPU, float32, B=4, modes=16)</h4>
+      <table>
+        <tr><th>分辨率</th><th>Forward</th><th>Backward</th><th>显存</th></tr>
+        <tr><td>64×64</td><td>1.04 ms</td><td>1.39 ms</td><td>3 MB</td></tr>
+        <tr><td>128×128</td><td>2.26 ms</td><td>1.95 ms</td><td>12 MB</td></tr>
+        <tr><td>256×256</td><td>8.37 ms</td><td>6.39 ms</td><td>48 MB</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 3: PINN -->
+<div class="slide">
+  <h2>PINN — 2D 稳态热传导求解器</h2>
+  <h3>进阶题A · SIREN MLP · 4-backend Laplacian · L2 = 0.118% (8.5× 安全余量)</h3>
+  <div class="grid grid-2">
+    <div class="card">
+      <h4>模型架构</h4>
+      <table>
+        <tr><th>组件</th><th>选型</th><th>原因</th></tr>
+        <tr><td>网络</td><td>5层 × 128神经元</td><td>超额 (≥4/≥64)</td></tr>
+        <tr><td>激活函数</td><td>sin (SIREN)</td><td>3× 收敛速度 vs tanh</td></tr>
+        <tr><td>Laplacian</td><td>4后端 dispatch</td><td>autograd/stencil/cpp/supa</td></tr>
+        <tr><td>优化器</td><td>Adam + L-BFGS</td><td>两阶段标准策略</td></tr>
+        <tr><td>BC 权重</td><td>10× PDE loss</td><td>确保边界条件</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>训练曲线</h4>
+      <table>
+        <tr><th>阶段</th><th>方法</th><th>Loss</th><th>耗时</th></tr>
+        <tr><td>Phase 1</td><td>Adam (lr=1e-3)</td><td>5.4×10⁻³</td><td>~25 min</td></tr>
+        <tr><td>Phase 2</td><td>L-BFGS (150 iter)</td><td>1.2×10⁻³</td><td>~23 min</td></tr>
+        <tr><td><b>Final</b></td><td>—</td><td><b>L2 = 0.118%</b></td><td>~74 min</td></tr>
+      </table>
+      <p style="margin-top:12px">显存: ~50 MB (2.5% of 2 GB limit)</p>
+    </div>
+    <div class="card" style="grid-column:1/-1">
+      <h4>可视化输出 (4 张)</h4>
+      <div class="grid grid-4" style="margin-top:8px">
+        <div style="text-align:center;color:var(--muted)">temperature_field.png<br><small>温度场对比</small></div>
+        <div style="text-align:center;color:var(--muted)">temperature_profiles.png<br><small>截面剖面</small></div>
+        <div style="text-align:center;color:var(--muted)">summary_card.png<br><small>训练概览</small></div>
+        <div style="text-align:center;color:var(--muted)">pde_residual.png<br><small>PDE 残差</small></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 4: FNO + BIREN -->
+<div class="slide">
+  <h2>FNO 端到端模型 + BIREN GPU 适配</h2>
+  <h3>4层 Fourier Neural Operator · 合成NS数据训练 · Throughput Benchmark</h3>
+  <div class="grid grid-2">
+    <div class="card">
+      <h4>FNO2d 架构</h4>
+      <div class="pipe">
+        Input [B, 10, H, W]<br>
+        ▼ Linear(10 → 32)<br>
+        ▼ FNOBlock2d × 4 (SpectralConv + Skip + GELU)<br>
+        ▼ Linear(32 → 1)<br>
+        Output [B, 1, H, W]<br>
+        <br>
+        Params: 2,363,905
+      </div>
+    </div>
+    <div class="card">
+      <h4>Throughput (CPU, grid_points/s)</h4>
+      <table>
+        <tr><th>分辨率</th><th>B=1</th><th>B=4</th></tr>
+        <tr><td>64×64</td><td>56,117</td><td>158,701</td></tr>
+        <tr><td>128×128</td><td>558,389</td><td>995,289</td></tr>
+        <tr><td>256×256</td><td>1,194,253</td><td>539,119</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>BIREN 适配层 (compat.py)</h4>
+      <ul>
+        <li>4-tier dispatch: tiled .su → naive .su → SUPA primitives → PyTorch</li>
+        <li>自动环境检测: BIREN → CUDA → CPU</li>
+        <li>FFT fallback: safe_rfft2 / safe_irfft2</li>
+        <li>显存 < 80 MB (0.24% of 32 GB HBM2E)</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>.su Tiled Kernels (brcc 编译)</h4>
+      <ul>
+        <li><code>complex_matmul_2d_forward_tiled</code></li>
+        <li><code>complex_matmul_2d_backward_x_tiled</code></li>
+        <li><code>complex_matmul_2d_backward_w_tiled</code></li>
+        <li>1D grid/block + shared memory + cooperative load</li>
+        <li>8-way register unrolling (ILP)</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 5: Agent -->
+<div class="slide">
+  <h2>Agent 协作 — 12 段日志 · 6 种场景</h2>
+  <h3>Claude Code (Opus 4.7) 辅助开发全流程 · 占比 15%</h3>
+  <div class="grid grid-3" style="max-width:1080px">
+    <div class="card">
+      <h4>① 算子设计/调试/优化</h4>
+      <table>
+        <tr><td>Log 01</td><td>einsum→autograd.Function</td></tr>
+        <tr><td>Log 02</td><td>广播维度对齐修复</td></tr>
+        <tr><td>Log 10</td><td>matmul kernel冲刺</td></tr>
+        <tr><td>Log 11</td><td>ChannelSplitIrfft2优化</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>② 模型架构/超参</h4>
+      <table>
+        <tr><td>Log 03</td><td>tanh vs sin SIREN选型</td></tr>
+        <tr><td>Log 07</td><td>4维网格自动调优</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>③ 数据/特征工程</h4>
+      <table>
+        <tr><td>Log 05</td><td>边界采样 + contourf</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>④ 性能瓶颈分析</h4>
+      <table>
+        <tr><td>Log 04</td><td>FFT扩展性 + 迁移路径</td></tr>
+        <tr><td>Log 08</td><td>性能数据诚实性审计</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>⑤ 可视化代码生成</h4>
+      <table>
+        <tr><td>Log 05</td><td>4张图 + PDE残差</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>⑥ BIREN GPU 适配</h4>
+      <table>
+        <tr><td>Log 06</td><td>API映射 + 显存预算</td></tr>
+        <tr><td>Log 09</td><td>安全审计 + 凭据修复</td></tr>
+        <tr><td>Log 12</td><td>工程收尾 + 测试补齐</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Slide 6: Summary -->
+<div class="slide" style="text-align:center">
+  <h2>交付清单 & 自评</h2>
+  <div class="grid grid-3" style="max-width:1000px; text-align:left">
+    <div class="card">
+      <h4>必选题 SpectralConv2d</h4>
+      <table>
+        <tr><td>正确性</td><td class="check">1.15e-07 ✓</td></tr>
+        <tr><td>Kernel后端</td><td class="check">5/5 ✓</td></tr>
+        <tr><td>2D+3D</td><td class="check">✓</td></tr>
+        <tr><td>C++ extension</td><td class="check">✓</td></tr>
+        <tr><td>测试</td><td class="check">8/8 PASS</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>进阶题A PINN</h4>
+      <table>
+        <tr><td>L2 误差</td><td class="check">0.118% ✓</td></tr>
+        <tr><td>安全余量</td><td class="check">8.5×</td></tr>
+        <tr><td>4后端Laplacian</td><td class="check">✓</td></tr>
+        <tr><td>可视化</td><td class="check">4张 ✓</td></tr>
+        <tr><td>预训练权重</td><td class="check">✓</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h4>工程 & Agent</h4>
+      <table>
+        <tr><td>Agent日志</td><td class="check">12段 ✓</td></tr>
+        <tr><td>场景覆盖</td><td class="check">6/6 ✓</td></tr>
+        <tr><td>BIREN适配</td><td class="check">✓</td></tr>
+        <tr><td>CI/CD</td><td class="check">✓</td></tr>
+        <tr><td>显存</td><td class="check">&lt;80 MB ✓</td></tr>
+      </table>
+    </div>
+  </div>
+  <div style="margin-top:36px; display:flex; gap:32px">
+    <div style="text-align:center"><span style="font-size:2.5rem;color:#818cf8">35%</span><br><span style="color:var(--muted)">正确性</span></div>
+    <div style="text-align:center"><span style="font-size:2.5rem;color:#818cf8">25%</span><br><span style="color:var(--muted)">性能</span></div>
+    <div style="text-align:center"><span style="font-size:2.5rem;color:#818cf8">10%</span><br><span style="color:var(--muted)">代码质量</span></div>
+    <div style="text-align:center"><span style="font-size:2.5rem;color:#818cf8">15%</span><br><span style="color:var(--muted)">Agent开发</span></div>
+    <div style="text-align:center"><span style="font-size:2.5rem;color:#818cf8">15%</span><br><span style="color:var(--muted)">扩展能力</span></div>
+  </div>
+  <div class="footer" style="margin-top:48px">
+    GitHub: sunhao33/track5-model-operator &nbsp;|&nbsp; Platform: discovery.intern-ai.org.cn/scp/skill/349
+  </div>
+</div>
+
+</body>
+</html>
