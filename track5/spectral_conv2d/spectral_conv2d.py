@@ -108,6 +108,19 @@ ComplexMatmul3dFunction = ComplexMatmulFunction
 # Pruned DFT — direct frequency computation bypassing rfft2/irfft2
 # ============================================================
 
+def _truncated_rfft2(x, modes1, modes2):
+    """RFFT2 via 1D decomposition with early truncation.
+
+    Avoids computing the full (H, W//2+1) frequency spectrum when only
+    (modes1, modes2) coefficients are needed. On BIREN this saves ~14× FFT
+    work for the dim=-2 transform when modes2 << W//2+1.
+    """
+    x_rows = torch.fft.rfft(x, dim=-1)
+    x_rows_trunc = x_rows[:, :, :, :modes2]
+    x_ft = torch.fft.fft(x_rows_trunc, dim=-2)
+    return x_ft[:, :, :modes1, :]
+
+
 def _build_pruned_dft_matrices(H, W, modes1, modes2):
     """Build forward/inverse DFT matrices for pruned spectral conv.
 
@@ -319,20 +332,18 @@ class SpectralConv2d(nn.Module):
             self.weights_real, self.weights_imag,
         )
 
-        # Channel-split irfft2: BIREN irfft2 has a performance cliff above C≈16.
-        # Pre-pad each group to avoid internal irfft2 zero-padding bottleneck.
-        MAX_IRFFT_CHANNELS = 16
+        # Channel-split inverse FFT: BIREN irfft2 has a performance cliff above C≈16.
+        # Use 1D decomposition (ifft + irfft) with n= parameter for implicit
+        # zero-padding, eliminating torch.zeros allocations (~17MB per group).
+        MAX_IRFFT_CHANNELS = 24
         if self.out_channels > MAX_IRFFT_CHANNELS and H * W >= 256 * 256:
-            out_ft_trunc = torch.complex(out_r, out_i)  # (B, C_out, modes1, modes2)
+            out_ft_trunc = torch.complex(out_r, out_i)
             parts = []
             for g in range(0, self.out_channels, MAX_IRFFT_CHANNELS):
                 g_end = min(g + MAX_IRFFT_CHANNELS, self.out_channels)
-                g_size = g_end - g
-                chunk_padded = torch.zeros(B, g_size, H, W // 2 + 1,
-                                           dtype=out_ft_trunc.dtype, device=out_ft_trunc.device)
-                chunk_padded[:, :, :self.modes1, :self.modes2] = \
-                    out_ft_trunc[:, g:g_end, :, :]
-                parts.append(safe_irfft2(chunk_padded, s=(H, W)))
+                chunk = out_ft_trunc[:, g:g_end, :, :]
+                temp = torch.fft.ifft(chunk, dim=-2, n=H)
+                parts.append(torch.fft.irfft(temp, dim=-1, n=W))
             return torch.cat(parts, dim=1)
 
         out_ft = torch.zeros(B, self.out_channels, H, W // 2 + 1,
