@@ -241,6 +241,61 @@ def _pruned_irfft2(x_ft, I1, I2, H, W):
 
 
 # ============================================================
+# ChannelSplitIrfft2 — 1D-decomposed IRFFT2 with channel splitting
+# ============================================================
+
+class ChannelSplitIrfft2(torch.autograd.Function):
+    """
+    Channel-split IRFFT2 via 1D ifft+irfft with implicit zero-padding.
+
+    Splits output channels to stay below the BIREN FFT performance cliff
+    (C≈16). Uses 1D decomposition with n= parameter for implicit zero-padding,
+    avoiding both torch.zeros allocations and the 40ms torch.cat overhead on
+    BIREN. Pre-allocates output and writes each group via slice assignment.
+
+    Forward:  ifft(dim=-2, n=H) + irfft(dim=-1, n=W), pre-allocated output
+    Backward: fft(dim=-2) + rfft(dim=-1) with mode truncation
+    """
+
+    @staticmethod
+    def forward(ctx, out_ft_trunc, H, W, max_ch):
+        B, C_out, modes1, modes2 = out_ft_trunc.shape
+        ctx.H = H
+        ctx.W = W
+        ctx.max_ch = max_ch
+        ctx.modes1 = modes1
+        ctx.modes2 = modes2
+
+        y = out_ft_trunc.new_empty(B, C_out, H, W, dtype=torch.float32)
+        for g in range(0, C_out, max_ch):
+            g_end = min(g + max_ch, C_out)
+            chunk = out_ft_trunc[:, g:g_end, :, :]
+            temp = torch.fft.ifft(chunk, dim=-2, n=H)
+            y[:, g:g_end, :, :] = torch.fft.irfft(temp, dim=-1, n=W)
+        return y
+
+    @staticmethod
+    def backward(ctx, grad_y):
+        H, W = ctx.H, ctx.W
+        max_ch = ctx.max_ch
+        modes1, modes2 = ctx.modes1, ctx.modes2
+        B, C_out = grad_y.shape[0], grad_y.shape[1]
+
+        grad_ft = grad_y.new_zeros(B, C_out, modes1, modes2,
+                                   dtype=torch.complex64)
+        for g in range(0, C_out, max_ch):
+            g_end = min(g + max_ch, C_out)
+            grad_chunk = grad_y[:, g:g_end, :, :]
+            # backward of irfft(n=W): rfft → take first modes2 freqs
+            grad_temp = torch.fft.rfft(grad_chunk, dim=-1)
+            # backward of ifft(n=H): fft → take first modes1 freqs
+            grad_ft_chunk = torch.fft.fft(grad_temp, dim=-2)[:, :, :modes1, :modes2]
+            grad_ft[:, g:g_end, :, :] = grad_ft_chunk
+
+        return grad_ft, None, None, None
+
+
+# ============================================================
 # SpectralConv2d
 # ============================================================
 
@@ -332,19 +387,14 @@ class SpectralConv2d(nn.Module):
             self.weights_real, self.weights_imag,
         )
 
-        # Channel-split inverse FFT: BIREN irfft2 has a performance cliff above C≈16.
-        # Use 1D decomposition (ifft + irfft) with n= parameter for implicit
-        # zero-padding, eliminating torch.zeros allocations (~17MB per group).
-        MAX_IRFFT_CHANNELS = 24
+        # Channel-split inverse FFT: BIREN irfft2 cliffs above C≈16 and
+        # torch.cat on dim=1 costs ~40ms. Use a custom autograd Function
+        # with pre-allocated output + 1D decomposition for both speed and
+        # efficient backward (no in-place leaf ops, no cat).
+        MAX_IRFFT_CHANNELS = 16
         if self.out_channels > MAX_IRFFT_CHANNELS and H * W >= 256 * 256:
             out_ft_trunc = torch.complex(out_r, out_i)
-            parts = []
-            for g in range(0, self.out_channels, MAX_IRFFT_CHANNELS):
-                g_end = min(g + MAX_IRFFT_CHANNELS, self.out_channels)
-                chunk = out_ft_trunc[:, g:g_end, :, :]
-                temp = torch.fft.ifft(chunk, dim=-2, n=H)
-                parts.append(torch.fft.irfft(temp, dim=-1, n=W))
-            return torch.cat(parts, dim=1)
+            return ChannelSplitIrfft2.apply(out_ft_trunc, H, W, MAX_IRFFT_CHANNELS)
 
         out_ft = torch.zeros(B, self.out_channels, H, W // 2 + 1,
                              dtype=torch.complex64, device=x.device)
