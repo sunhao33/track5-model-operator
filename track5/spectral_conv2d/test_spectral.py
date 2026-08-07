@@ -1,11 +1,12 @@
 """
-SpectralConv2d correctness tests & performance benchmarks.
+SpectralConv2d / SpectralConv3d correctness tests & performance benchmarks.
 
 Tests:
-  1. Forward output shape
-  2. Relative error (vs independent einsum reference)
-  3. Gradient backpropagation + gradcheck
-  4. 3D SpectralConv3d forward
+  1. 2D Forward output shape
+  2. 2D Relative error (vs independent einsum reference) + non-square modes
+  3. 2D Gradient backpropagation + gradcheck
+  4. 3D SpectralConv3d: forward, backward, gradcheck, edge cases
+     (batch=1, modes=1, modes=D//2, non-cubic, large-C, einsum ref)
   5. Kernel backend coverage (python/matmul/supa/cpp/pruned)
   6. Pruned DFT accuracy (forward+inverse vs rfft2/irfft2 reference)
   7. Performance benchmark (64x64, 128x128, 256x256)
@@ -109,14 +110,116 @@ def test_backward():
     print("  [OK] gradcheck passed")
 
 
-def test_3d_forward():
+def test_3d():
     print("=" * 60)
-    print("Test 4: 3D SpectralConv3d forward")
+    print("Test 4: 3D SpectralConv3d")
+
+    # 4a. Forward shape
+    print("  4a. Forward shape:")
     conv = SpectralConv3d(2, 4, modes1=4, modes2=4, modes3=4)
     x = torch.randn(1, 2, 16, 16, 16)
     y = conv(x)
     assert y.shape == (1, 4, 16, 16, 16), f"Expected (1,4,16,16,16), got {y.shape}"
-    print(f"  Input:  {x.shape} -> Output: {y.shape}  [OK]")
+    print(f"    Input:  {x.shape} -> Output: {y.shape}  [OK]")
+
+    # 4b. Backward propagation
+    print("  4b. Gradient backpropagation:")
+    torch.manual_seed(42)
+    conv = SpectralConv3d(3, 5, modes1=4, modes2=4, modes3=4)
+    x = torch.randn(2, 3, 12, 12, 12, requires_grad=True)
+    y = conv(x)
+    loss = y.sum()
+    loss.backward()
+    assert x.grad is not None, "x.grad is None"
+    assert conv.weights_real.grad is not None, "weights_real.grad is None"
+    assert conv.weights_imag.grad is not None, "weights_imag.grad is None"
+    assert not torch.isnan(x.grad).any(), "x.grad contains NaN"
+    assert not torch.isnan(conv.weights_real.grad).any(), "w_real.grad contains NaN"
+    print(f"    x.grad norm:      {x.grad.norm().item():.4f}")
+    print(f"    w_real.grad norm: {conv.weights_real.grad.norm().item():.4f}")
+    print(f"    w_imag.grad norm: {conv.weights_imag.grad.norm().item():.4f}")
+    print("    [OK] Backward passes, no NaN")
+
+    # 4c. gradcheck on ComplexMatmulFunction (3D path, 5D tensors)
+    print("  4c. gradcheck (float64, ComplexMatmulFunction 3D):")
+    from spectral_conv2d import ComplexMatmulFunction
+    xr = torch.randn(1, 2, 3, 4, 4, dtype=torch.float64, requires_grad=True)
+    xi = torch.randn(1, 2, 3, 4, 4, dtype=torch.float64, requires_grad=True)
+    wr = torch.randn(2, 3, 3, 4, 4, dtype=torch.float64, requires_grad=True)
+    wi = torch.randn(2, 3, 3, 4, 4, dtype=torch.float64, requires_grad=True)
+    ok = torch.autograd.gradcheck(
+        ComplexMatmulFunction.apply, (xr, xi, wr, wi),
+        eps=1e-6, atol=1e-4, rtol=1e-3)
+    assert ok, "3D gradcheck failed!"
+    print("    [OK] 3D gradcheck passed")
+
+    # 4d. Edge case: batch=1
+    print("  4d. Edge case — batch=1:")
+    conv = SpectralConv3d(2, 3, modes1=4, modes2=4, modes3=4)
+    x = torch.randn(1, 2, 8, 8, 8, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (1, 3, 8, 8, 8)
+    y.sum().backward()
+    assert x.grad is not None
+    print(f"    batch=1 shape: {list(y.shape)}  [OK]")
+
+    # 4e. Edge case: modes=1 (single frequency mode)
+    print("  4e. Edge case — modes=1:")
+    conv = SpectralConv3d(2, 3, modes1=1, modes2=1, modes3=1)
+    x = torch.randn(2, 2, 8, 8, 8, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (2, 3, 8, 8, 8)
+    y.sum().backward()
+    assert x.grad is not None and not torch.isnan(x.grad).any()
+    print(f"    modes=1 shape: {list(y.shape)}  [OK]")
+
+    # 4f. Edge case: modes=H//2 (max frequency modes, Nyquist)
+    print("  4f. Edge case — modes=D//2:")
+    conv = SpectralConv3d(2, 3, modes1=4, modes2=4, modes3=4)
+    x = torch.randn(2, 2, 8, 8, 8, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (2, 3, 8, 8, 8)
+    y.sum().backward()
+    assert x.grad is not None
+    print(f"    modes=H//2 shape: {list(y.shape)}  [OK]")
+
+    # 4g. Edge case: non-cubic spatial dimensions
+    print("  4g. Edge case — non-cubic (8×12×16):")
+    conv = SpectralConv3d(2, 3, modes1=4, modes2=5, modes3=6)
+    x = torch.randn(2, 2, 8, 12, 16, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (2, 3, 8, 12, 16)
+    y.sum().backward()
+    assert x.grad is not None
+    print(f"    non-cubic shape: {list(y.shape)}  [OK]")
+
+    # 4h. Edge case: large channel count
+    print("  4h. Edge case — large channels (C=16→32):")
+    conv = SpectralConv3d(16, 32, modes1=4, modes2=4, modes3=4)
+    x = torch.randn(1, 16, 8, 8, 8, requires_grad=True)
+    y = conv(x)
+    assert y.shape == (1, 32, 8, 8, 8)
+    y.sum().backward()
+    assert x.grad is not None and not torch.isnan(x.grad).any()
+    print(f"    large-C shape: {list(y.shape)}  [OK]")
+
+    # 4i. Relative error vs einsum reference (3D)
+    print("  4i. Relative error vs einsum reference:")
+    torch.manual_seed(42)
+    conv = SpectralConv3d(2, 3, modes1=3, modes2=4, modes3=5)
+    x = torch.randn(1, 2, 8, 10, 12)
+    x_ft = torch.fft.rfftn(x, dim=(-3, -2, -1))
+    xc = x_ft[:, :, :3, :4, :5]
+    wc = torch.complex(conv.weights_real, conv.weights_imag)
+    ref_ft = torch.einsum('bimno,ijmno->bjmno', xc, wc)
+    ref_ft_pad = torch.zeros(1, 3, 8, 10, 6, dtype=torch.complex64)
+    ref_ft_pad[:, :, :3, :4, :5] = ref_ft
+    y_ref = torch.fft.irfftn(ref_ft_pad, s=(8, 10, 12), dim=(-3, -2, -1))
+    y_conv = conv(x)
+    rel_error = (y_conv - y_ref).norm() / y_ref.norm()
+    print(f"    3D rel error vs einsum: {rel_error.item():.6e}")
+    assert rel_error.item() < 1e-4, f"3D error {rel_error.item():.2e} exceeds 1e-4"
+    print("    [OK] 3D matches reference")
 
 
 def test_kernel_backends():
@@ -278,9 +381,9 @@ if __name__ == '__main__':
     test_forward_shape()
     test_relative_error()
     test_backward()
-    test_3d_forward()
+    test_3d()
     test_kernel_backends()
     test_pruned_dft_accuracy()
     benchmark()
     print("\n" + "=" * 60)
-    print("All 7 tests completed!")
+    print("All tests completed!")

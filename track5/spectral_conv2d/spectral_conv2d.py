@@ -286,10 +286,11 @@ class ChannelSplitIrfft2(torch.autograd.Function):
         for g in range(0, C_out, max_ch):
             g_end = min(g + max_ch, C_out)
             grad_chunk = grad_y[:, g:g_end, :, :]
-            # backward of irfft(n=W): rfft → take first modes2 freqs
+            # backward of irfft(n=W): rfft → early-truncate to modes2
             grad_temp = torch.fft.rfft(grad_chunk, dim=-1)
-            # backward of ifft(n=H): fft → take first modes1 freqs
-            grad_ft_chunk = torch.fft.fft(grad_temp, dim=-2)[:, :, :modes1, :modes2]
+            grad_temp_trunc = grad_temp[:, :, :, :modes2]
+            # backward of ifft(n=H): fft on truncated spectrum → modes1
+            grad_ft_chunk = torch.fft.fft(grad_temp_trunc, dim=-2)[:, :, :modes1, :]
             grad_ft[:, g:g_end, :, :] = grad_ft_chunk
 
         return grad_ft, None, None, None
