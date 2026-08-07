@@ -134,74 +134,97 @@ def _build_pruned_dft_matrices(H, W, modes1, modes2):
     return D1, D2, I1, I2
 
 
+def _complex_mm_real(A_real, A_imag, B_real, B_imag):
+    """(A_r + i*A_i) @ (B_r + i*B_i)^T — using only real-valued mm.
+    Returns (result_real, result_imag)."""
+    return (torch.mm(A_real, B_real.t()) - torch.mm(A_imag, B_imag.t()),
+            torch.mm(A_real, B_imag.t()) + torch.mm(A_imag, B_real.t()))
+
+
 def _pruned_rfft2(x, D1, D2):
-    """Compute RFFT2 at (f1<modes1, f2<modes2) directly via DFT matrix multiply.
+    """Compute RFFT2 at (f1<modes1, f2<modes2) via real-valued mm only.
 
     Equivalent to: rfft2(x)[:, :, :modes1, :modes2]
 
-    Uses two-step batched mm to avoid large einsum intermediates.
+    Avoids complex mm (unsupported on BIREN SUPA → CPU fallback).
     """
     B, C, H, W = x.shape
-    xc = x.to(torch.complex64)
+    if D1.device != x.device:
+        D1, D2 = D1.to(x.device), D2.to(x.device)
 
-    # Step 1: contract over W → (B, C, H, modes2)
-    x_flat = xc.reshape(-1, W)                         # (B*C*H, W)
-    partial = torch.mm(x_flat, D2.t().contiguous())    # (B*C*H, modes2)
-    partial = partial.reshape(B, C, H, -1)              # (B, C, H, modes2)
+    D2r, D2i = D2.real, D2.imag  # (modes2, W)
 
-    # Step 2: contract over H → (B, C, modes1, modes2)
-    partial = partial.permute(0, 1, 3, 2).reshape(-1, H)  # (B*C*modes2, H)
-    out = torch.mm(partial, D1.t().contiguous())           # (B*C*modes2, modes1)
-    out = out.reshape(B, C, -1, D1.shape[0]).permute(0, 1, 3, 2)  # (B, C, modes1, modes2)
-    return out
+    # Step 1: x (real) @ D2^T — contract W → modes2
+    x_flat = x.reshape(-1, W)                              # (B*C*H, W) real
+    p_real = torch.mm(x_flat, D2r.t())                     # (B*C*H, modes2)
+    p_imag = torch.mm(x_flat, D2i.t())                     # (B*C*H, modes2)
+    p_real = p_real.reshape(B, C, H, -1)                   # (B, C, H, modes2)
+    p_imag = p_imag.reshape(B, C, H, -1)
+
+    # Step 2: (p_r + i*p_i) @ D1^T — contract H → modes1
+    D1r, D1i = D1.real, D1.imag                           # (modes1, H)
+    p_real = p_real.permute(0, 1, 3, 2).reshape(-1, H)    # (B*C*modes2, H)
+    p_imag = p_imag.permute(0, 1, 3, 2).reshape(-1, H)
+    out_r, out_i = _complex_mm_real(p_real, p_imag, D1r, D1i)  # (B*C*modes2, modes1)
+    out_r = out_r.reshape(B, C, -1, D1.shape[0]).permute(0, 1, 3, 2)
+    out_i = out_i.reshape(B, C, -1, D1.shape[0]).permute(0, 1, 3, 2)
+    return torch.complex(out_r, out_i)
 
 
 def _pruned_irfft2(x_ft, I1, I2, H, W):
-    """Compute IRFFT2 from truncated frequency coefficients via 2-step IDFT.
+    """Compute IRFFT2 via real-valued mm only.
 
     Equivalent to: zero-pad x_ft to (H, W//2+1), then irfft2.
+    Avoids complex mm (unsupported on BIREN SUPA → CPU fallback).
 
-    Algorithm (matching torch.fft.irfft2):
-      1. IFFT along f1:  temp[n1, f2] = Σ_f1 X[f1,f2] * exp(+2πi*n1*f1/H) / H
-      2. IRFFT along f2: result = real( Σ_f2 temp_full[n1,f2] * exp(+2πi*n2*f2/W) / W )
-         where temp_full is the Hermitian expansion of temp along f2.
-         For f2>0: temp_full[n1, W-f2] = conj(temp[n1, f2]), which introduces
-         conj(X[f1,f2]) * exp(-2πi*n1*f1/H) terms (note: conjugated f1-phase).
+    Algorithm:
+      1. IFFT along f1 using I1 (exp(+2πi*n1*f1/H))
+      2. IRFFT along f2 = direct sum + Hermitian conjugate sum (f2>0)
     """
     B, C, modes1, modes2 = x_ft.shape
+    if I1.device != x_ft.device:
+        I1, I2 = I1.to(x_ft.device), I2.to(x_ft.device)
 
-    # Direct + f2-conjugate contributions, handled jointly via the 2-step algorithm.
-    # Step 1: IFFT over f1 (all f2 columns simultaneously)
-    #   → intermediate (B, C, H, modes2) complex
-    I1_t = I1.t().contiguous()                                    # (modes1, H)
-    ft_flat = x_ft.permute(0, 1, 3, 2).reshape(-1, modes1)       # (B*C*modes2, modes1)
-    partial = torch.mm(ft_flat, I1_t)                               # (B*C*modes2, H)
-    partial = partial.reshape(B, C, modes2, H).permute(0, 1, 3, 2) # (B, C, H, modes2)
+    I1r, I1i = I1.real, I1.imag  # (H, modes1)
+    I2r, I2i = I2.real, I2.imag  # (W, modes2)
 
-    # Step 2a: direct sum over f2
-    I2_t = I2.t().contiguous()                                    # (modes2, W)
-    p_flat = partial.reshape(-1, modes2)                           # (B*C*H, modes2)
-    y_direct = torch.mm(p_flat, I2_t).reshape(B, C, H, W)          # complex
+    # Step 1: IFFT over f1 — temp = X @ I1^T
+    # X: (B, C, modes2, modes1) after permute, flat to (B*C*modes2, modes1)
+    Xr = x_ft.real.permute(0, 1, 3, 2).reshape(-1, modes1)
+    Xi = x_ft.imag.permute(0, 1, 3, 2).reshape(-1, modes1)
+    tr, ti = _complex_mm_real(Xr, Xi, I1r, I1i)                # (B*C*modes2, H)
+    tr = tr.reshape(B, C, modes2, H).permute(0, 1, 3, 2)       # (B, C, H, modes2)
+    ti = ti.reshape(B, C, modes2, H).permute(0, 1, 3, 2)
+
+    # Step 2a: direct sum over f2 — y_direct = temp @ I2^T
+    p_r = tr.reshape(-1, modes2)                                # (B*C*H, modes2)
+    p_i = ti.reshape(-1, modes2)
+    dr, di = _complex_mm_real(p_r, p_i, I2r, I2i)               # (B*C*H, W)
+    dr = dr.reshape(B, C, H, W)                                  # complex
+    di = di.reshape(B, C, H, W)
 
     # Step 2b: conjugate sum over f2 (IRFFT Hermitian expansion, f2 > 0)
+    # conj(X[:,:,f1,f2]) * conj(I1[f1,n1]) * conj(I2[f2,n2])
     if modes2 > 1:
-        I1c_t = I1.conj().t().contiguous()                         # (modes1, H) — exp(-2πi*n1*f1/H)
-        I2c = I2[:, 1:].conj()                                     # (W, modes2-1) — exp(-2πi*n2*f2/W)
-        Xc = x_ft[:, :, :, 1:].conj()                              # (B, C, modes1, modes2-1)
+        I1c_r, I1c_i = I1r, -I1i                                # conj(I1)
+        I2c_r = I2r[:, 1:]                                       # conj(I2[f2>0]) real
+        I2c_i = -I2i[:, 1:]                                      # conj(I2[f2>0]) imag
+        Xc_r = x_ft.real[:, :, :, 1:]                            # conj(X) real (f2>0)
+        Xc_i = -x_ft.imag[:, :, :, 1:]                           # conj(X) imag
 
-        xc_flat = Xc.permute(0, 1, 3, 2).reshape(-1, modes1)      # (B*C*(modes2-1), modes1)
-        pc = torch.mm(xc_flat, I1c_t)                               # conj phase in H dim
-        pc = pc.reshape(B, C, modes2 - 1, H).permute(0, 1, 3, 2)   # (B, C, H, modes2-1)
+        xcr = Xc_r.permute(0, 1, 3, 2).reshape(-1, modes1)     # (B*C*(modes2-1), modes1)
+        xci = Xc_i.permute(0, 1, 3, 2).reshape(-1, modes1)
+        pcr, pci = _complex_mm_real(xcr, xci, I1c_r, I1c_i)     # (B*C*(modes2-1), H)
+        pcr = pcr.reshape(B, C, modes2 - 1, H).permute(0, 1, 3, 2)  # (B, C, H, modes2-1)
+        pci = pci.reshape(B, C, modes2 - 1, H).permute(0, 1, 3, 2)
 
-        I2c_t = I2c.t().contiguous()
-        pc_flat = pc.reshape(-1, modes2 - 1)
-        y_conj = torch.mm(pc_flat, I2c_t).reshape(B, C, H, W)
+        pcr = pcr.reshape(-1, modes2 - 1)
+        pci = pci.reshape(-1, modes2 - 1)
+        ycr, yci = _complex_mm_real(pcr, pci, I2c_r, I2c_i)     # (B*C*H, W)
+        dr = dr + ycr.reshape(B, C, H, W)
+        di = di + yci.reshape(B, C, H, W)
 
-        y_total = y_direct + y_conj
-    else:
-        y_total = y_direct
-
-    return y_total.real / (H * W)
+    return dr / (H * W)
 
 
 # ============================================================
@@ -296,11 +319,25 @@ class SpectralConv2d(nn.Module):
             self.weights_real, self.weights_imag,
         )
 
-        out_ft = torch.zeros(
-            B, self.out_channels, H, W // 2 + 1,
-            dtype=x_ft.dtype, device=x.device)
-        out_ft[:, :, :self.modes1, :self.modes2] = torch.complex(out_r, out_i)
+        # Channel-split irfft2: BIREN irfft2 has a performance cliff above C≈16.
+        # Pre-pad each group to avoid internal irfft2 zero-padding bottleneck.
+        MAX_IRFFT_CHANNELS = 16
+        if self.out_channels > MAX_IRFFT_CHANNELS and H * W >= 256 * 256:
+            out_ft_trunc = torch.complex(out_r, out_i)  # (B, C_out, modes1, modes2)
+            parts = []
+            for g in range(0, self.out_channels, MAX_IRFFT_CHANNELS):
+                g_end = min(g + MAX_IRFFT_CHANNELS, self.out_channels)
+                g_size = g_end - g
+                chunk_padded = torch.zeros(B, g_size, H, W // 2 + 1,
+                                           dtype=out_ft_trunc.dtype, device=out_ft_trunc.device)
+                chunk_padded[:, :, :self.modes1, :self.modes2] = \
+                    out_ft_trunc[:, g:g_end, :, :]
+                parts.append(safe_irfft2(chunk_padded, s=(H, W)))
+            return torch.cat(parts, dim=1)
 
+        out_ft = torch.zeros(B, self.out_channels, H, W // 2 + 1,
+                             dtype=torch.complex64, device=x.device)
+        out_ft[:, :, :self.modes1, :self.modes2] = torch.complex(out_r, out_i)
         return safe_irfft2(out_ft, s=(H, W))
 
     def extra_repr(self) -> str:
