@@ -379,8 +379,15 @@ class SpectralConv2d(nn.Module):
             out_ft = torch.complex(out_r, out_i)
             return _pruned_irfft2(out_ft, self._i1_inv, self._i2_inv, H, W)
 
-        x_ft = safe_rfft2(x)
-        x_ft_trunc = x_ft[:, :, :self.modes1, :self.modes2]
+        # Forward RFFT2: on BIREN (where native rfft2 throws → 1D fallback),
+        # use early-truncation 1D decomposition to avoid computing the full
+        # (H, W//2+1) spectrum — 99% of which is discarded by the truncation.
+        # On CPU/CUDA, native 2D FFT (MKL/cuFFT) is optimized, so keep it.
+        if has_supa():
+            x_ft_trunc = _truncated_rfft2(x, self.modes1, self.modes2)
+        else:
+            x_ft = safe_rfft2(x)
+            x_ft_trunc = x_ft[:, :, :self.modes1, :self.modes2]
 
         out_r, out_i = self._complex_matmul(
             x_ft_trunc.real, x_ft_trunc.imag,
