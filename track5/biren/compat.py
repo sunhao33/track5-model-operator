@@ -291,20 +291,24 @@ def get_brsmi_memory_info(device_id: int = 0) -> dict:
     if not is_brsmi_available():
         return {}
     try:
+        # brsmi uses subcommands: "brsmi gpu list" for GPU info,
+        # plain "brsmi" for full status including memory.
         result = subprocess.run(
-            ['brsmi', '-q', '-i', str(device_id)],
+            ['brsmi'],
             capture_output=True, text=True, timeout=10,
         )
         info = {}
         for line in result.stdout.splitlines():
             line = line.strip()
-            if 'Memory Usage' in line or 'Memory' in line:
-                # Parse "Memory Usage: 2048 MiB / 32768 MiB"
-                parts = line.split(':')[-1].strip()
-                used_str, total_str = parts.split('/')
-                info['used_mb'] = int(used_str.strip().split()[0])
-                info['total_mb'] = int(total_str.strip().split()[0])
-                info['free_mb'] = info['total_mb'] - info['used_mb']
+            # Parse "Used: 2048 MiB / 32768 MiB" or similar patterns
+            if 'MiB' in line and '/' in line:
+                # Extract "XXXX MiB / YYYY MiB"
+                import re
+                m = re.search(r'(\d+)\s*MiB\s*/\s*(\d+)\s*MiB', line)
+                if m:
+                    info['used_mb'] = int(m.group(1))
+                    info['total_mb'] = int(m.group(2))
+                    info['free_mb'] = info['total_mb'] - info['used_mb']
             if 'Device' in line or 'Name' in line:
                 info['device_name'] = line.split(':')[-1].strip()
         return info
