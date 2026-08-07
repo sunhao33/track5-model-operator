@@ -15,11 +15,10 @@ repo: https://github.com/sunhao33/track5-model-operator
 |---|------|------|----------|
 | 1 | SpectralConv2d 算子 | **必选题** | `spectral_conv2d/spectral_conv2d.py` + `test_spectral.py` |
 | 2 | PINN 热传导求解器 | **进阶题A** | `pinn/model.py` + `train.py` + `visualize.py` + `pinn_model.pt` |
-| 3 | FNO-NS 涡量预测 | **进阶题C** | `fno_ns/model.py` + `data.py` + `train.py` + `run.py` |
-| 4 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
-| 5 | Agent 交互日志 | 过程记录 | `agent_logs/01–13` (13段, 6种场景) |
-| 6 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
-| 7 | Skill 描述文件 | 平台提交 | `SKILL.md` |
+| 3 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
+| 4 | Agent 交互日志 | 过程记录 | `agent_logs/01–12` (12段, 6种场景) |
+| 5 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
+| 6 | Skill 描述文件 | 平台提交 | `SKILL.md` |
 
 ---
 
@@ -32,7 +31,7 @@ repo: https://github.com/sunhao33/track5-model-operator
 | 正确性 | 35% | 相对误差 ≤ 1e-4 | **0.0** (与 einsum 参考完全一致) | 满分 |
 | 性能 | 25% | 256×256 benchmark | 前向 8.37ms / 反向 6.39ms (CPU), BIREN实测见下 | — |
 | 代码质量 | 10% | SUPA/torch.extension | 5 kernel 后端 (python/matmul/pruned/supa/cpp) + `torch.extension` (C++/ATen) | — |
-| Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 13 段日志, 6 种场景 | 满分 |
+| Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 12 段日志, 6 种场景 | 满分 |
 | 扩展能力 | 15% | 2D + 3D 支持 | `SpectralConv2d` + `SpectralConv3d` | 满分 |
 
 ### 技术实现
@@ -99,7 +98,7 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 | 正确性 | 30% | 相对 L2 误差 ≤ 1% | **0.160%** | 满分 |
 | 性能 | 10% | 显存 < 2 GB | ~50 MB (2.5% of 2 GB limit) | 满分 |
 | 可视化 | 15% | 结果可视化 | 3 张高分辨率图 | 满分 |
-| Agent 开发 | 15% | 交互记录 | 13 段日志, 6 种场景 | 满分 |
+| Agent 开发 | 15% | 交互记录 | 12 段日志, 6 种场景 | 满分 |
 
 ### 技术实现
 
@@ -213,7 +212,7 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 
 ## 五、Agent 开发过程
 
-### 13 段交互日志
+### 12 段交互日志
 
 | # | 场景 | 关键产出 |
 |---|------|----------|
@@ -229,7 +228,6 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 | 10 | 性能最后冲刺 | kernel='matmul' (complex tensor + einsum) 新增 |
 | 11 | irfft2 深度优化 | torch.cat ~40ms SDK 缺陷发现 → ChannelSplitIrfft2 autograd Function → 28ms 超越标杆 |
 | 12 | 工程收尾 | _truncated_rfft2 集成 + 2D/3D 边界测试补齐 + tune.py pruned 后端 |
-| 13 | FNO-NS 端到端 | 谱法 NS 求解器 + FNO2d 模型 + 三模式入口 (quick/full/biren) |
 
 ### 覆盖的全部 6 种规定场景
 
@@ -267,17 +265,11 @@ track5/
 │   ├── run_pinn.py                  #   一键训练入口
 │   └── pinn_model.pt                #   预训练权重 (L2=0.160%)
 │
-├── fno_ns/                          # [进阶题C]
-│   ├── model.py                     #   FNO2d (SpectralConv2d + Conv skip + GELU)
-│   ├── data.py                      #   谱法 NS 求解器 (Poisson+RK4+Crank-Nicolson)
-│   ├── train.py                     #   相对 L2 训练循环 + Adam + StepLR
-│   └── run.py                       #   三模式入口 (--quick / --full / --biren)
-│
 ├── biren/                           # BIREN GPU 适配
 │   ├── compat.py                    #   环境检测 + FFT fallback + SUPA kernel 映射
 │   └── adaptation_guide.md          #   完整适配指南
 │
-├── agent_logs/                      # 13 段 Agent 交互日志
+├── agent_logs/                      # 12 段 Agent 交互日志
 │   ├── 01_operator_design.md
 │   ├── 02_debugging.md
 │   ├── 03_model_architecture.md
@@ -289,8 +281,7 @@ track5/
 │   ├── 09_security_audit.md
 │   ├── 10_performance_final.md
 │   ├── 11_channel_split_irfft2.md
-│   ├── 12_truncated_rfft2_and_test_coverage.md
-│   └── 13_fno_ns_end_to_end.md
+│   └── 12_truncated_rfft2_and_test_coverage.md
 │
 └── reports/                         # 技术报告
     ├── spectral_conv2d_report.md
@@ -322,7 +313,7 @@ cd ../biren && python compat.py
 | 维度 | 自评 |
 |------|------|
 | 必选题完成度 | 23 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 5 kernel 后端 (python/matmul/pruned/supa/cpp), ChannelSplitIrfft2 自定义 autograd Function |
-| 进阶题完成度 | 双修 A+C：PINN L2=0.160% (6× 安全余量) + FNO-NS 全谱法求解器端到端 |
+| 进阶题完成度 | PINN 热传导：L2=0.160% (6× 安全余量)，SIREN MLP + Adam/L-BFGS 两阶段训练 |
 | BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 |
-| Agent 协作 | 13 段日志, 6 种场景全覆盖 |
+| Agent 协作 | 12 段日志, 6 种场景全覆盖 |
 | 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 5 kernel 后端可切换 |

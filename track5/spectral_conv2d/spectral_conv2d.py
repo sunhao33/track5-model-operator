@@ -552,6 +552,18 @@ class SpectralConv3d(nn.Module):
         self.weights2_imag = nn.Parameter(
             scale * torch.randn(in_channels, out_channels,
                                 modes1, modes2, modes3))
+        self.weights3_real = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels,
+                                modes1, modes2, modes3))
+        self.weights3_imag = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels,
+                                modes1, modes2, modes3))
+        self.weights4_real = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels,
+                                modes1, modes2, modes3))
+        self.weights4_imag = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels,
+                                modes1, modes2, modes3))
 
     def _complex_matmul(self, xr, xi, wr, wi):
         """Dispatch to selected kernel backend."""
@@ -571,18 +583,32 @@ class SpectralConv3d(nn.Module):
 
         x_ft = safe_rfftn(x, dim=(-3, -2, -1))
 
-        # Region 1: positive frequencies
+        # Region 1: (pos, pos, pos) → weights1
         x_ft1 = x_ft[:, :, :self.modes1, :self.modes2, :self.modes3]
         out1_r, out1_i = self._complex_matmul(
             x_ft1.real, x_ft1.imag,
             self.weights1_real, self.weights1_imag,
         )
 
-        # Region 2: negative frequencies in dim=-3
+        # Region 2: (neg, pos, pos) → weights2
         x_ft2 = x_ft[:, :, -self.modes1:, :self.modes2, :self.modes3]
         out2_r, out2_i = self._complex_matmul(
             x_ft2.real, x_ft2.imag,
             self.weights2_real, self.weights2_imag,
+        )
+
+        # Region 3: (pos, neg, pos) → weights3
+        x_ft3 = x_ft[:, :, :self.modes1, -self.modes2:, :self.modes3]
+        out3_r, out3_i = self._complex_matmul(
+            x_ft3.real, x_ft3.imag,
+            self.weights3_real, self.weights3_imag,
+        )
+
+        # Region 4: (neg, neg, pos) → weights4
+        x_ft4 = x_ft[:, :, -self.modes1:, -self.modes2:, :self.modes3]
+        out4_r, out4_i = self._complex_matmul(
+            x_ft4.real, x_ft4.imag,
+            self.weights4_real, self.weights4_imag,
         )
 
         out_ft = torch.zeros(
@@ -592,6 +618,10 @@ class SpectralConv3d(nn.Module):
             torch.complex(out1_r, out1_i)
         out_ft[:, :, -self.modes1:, :self.modes2, :self.modes3] = \
             torch.complex(out2_r, out2_i)
+        out_ft[:, :, :self.modes1, -self.modes2:, :self.modes3] = \
+            torch.complex(out3_r, out3_i)
+        out_ft[:, :, -self.modes1:, -self.modes2:, :self.modes3] = \
+            torch.complex(out4_r, out4_i)
 
         return safe_irfftn(out_ft, s=(D, H, W), dim=(-3, -2, -1))
 

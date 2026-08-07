@@ -207,12 +207,19 @@ def test_3d():
 
     wc1 = torch.complex(conv.weights1_real, conv.weights1_imag)
     wc2 = torch.complex(conv.weights2_real, conv.weights2_imag)
+    wc3 = torch.complex(conv.weights3_real, conv.weights3_imag)
+    wc4 = torch.complex(conv.weights4_real, conv.weights4_imag)
+
     ref1 = torch.einsum('bimno,ijmno->bjmno', x_ft[:, :, :3, :4, :5], wc1)
     ref2 = torch.einsum('bimno,ijmno->bjmno', x_ft[:, :, -3:, :4, :5], wc2)
+    ref3 = torch.einsum('bimno,ijmno->bjmno', x_ft[:, :, :3, -4:, :5], wc3)
+    ref4 = torch.einsum('bimno,ijmno->bjmno', x_ft[:, :, -3:, -4:, :5], wc4)
 
     ref_ft_pad = torch.zeros(1, 3, 8, 10, 6, dtype=torch.complex64)
     ref_ft_pad[:, :, :3, :4, :5] = ref1
     ref_ft_pad[:, :, -3:, :4, :5] = ref2
+    ref_ft_pad[:, :, :3, -4:, :5] = ref3
+    ref_ft_pad[:, :, -3:, -4:, :5] = ref4
     y_ref = torch.fft.irfftn(ref_ft_pad, s=(8, 10, 12), dim=(-3, -2, -1))
     y_conv = conv(x)
     rel_error = (y_conv - y_ref).norm() / y_ref.norm()
