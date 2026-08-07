@@ -3,7 +3,7 @@
 **日期:** 2026-08-07
 **环境:** Biren106M (32 GB), SDK 1.11.0.0.rc2, torch_br 1.10.0.20900+br1xx, PyTorch 2.9.0+cu128, GCC 11.4.0, Ubuntu 22.04
 **环境配置:** 需 `source biren_env.sh` 设置 LD_LIBRARY_PATH（SDK 库分散在 22 个 */lib/ + x86_64-linux-gnu 子目录）
-**代码版本:** commit `7f4099c`（含 ChannelSplitIrfft2 自定义 autograd Function + 1D FFT 分解 + pruned DFT kernel）
+**代码版本:** commit `3b6fd15`（含 ChannelSplitIrfft2 + backward early truncation + _truncated_rfft2 + 3D 完整测试）
 
 ---
 
@@ -80,23 +80,36 @@ All 6 tests completed!
 
 **结果:** 7/7 PASS，相对误差 1.15e-07，3/5 kernel 后端通过（python + matmul + pruned），supa/cpp 未编译。Pruned DFT 精度 rel_err=1.88e-06。**
 
-### 2b. 性能优化验证 (channel-split irfft2)
+### 2b. 性能优化历程 (channel-split irfft2 → 最终 133ms)
 
-优化内容：BIREN FFT 在 C>16 时存在性能悬崖（C=64 时 irfft2=130ms vs C=16 时=5ms），通过通道分拆 + 移除显式 zero-pad 优化。
+BIREN FFT 在 C>16 时存在性能悬崖（C=64 时 irfft2=130ms vs C=16 时=5ms），且 `torch.cat` 在 dim=1 上有 SDK 级性能缺陷（单 tensor no-op ~38ms）。经历四轮迭代优化：
 
-**优化效果 (C=32→64, 256×256, B=4, modes=16):**
+**Phase 1 — 通道分拆 + 显式零填充** (commit `7f4099c`):
+- C=16 分组 + `torch.zeros` padding + `safe_irfft2` + `torch.cat`
+- Forward: 191.78ms → 95.14ms (2.0×), Backward: 102.10ms → 6.45ms (15.8×)
+- 瓶颈：`torch.cat` 占 ~40ms
+
+**Phase 2 — ChannelSplitIrfft2 自定义 autograd Function** (commit `7f4099c`):
+- 预分配输出 + 1D `ifft(n=H)`/`irfft(n=W)` 隐式零填充 + slice 写入
+- Forward (supa, autograd): **48ms**, Forward (supa, no_grad): **28ms** (超越 thomasWts 34.5ms)
+- Fwd+Bwd: 退化至 235ms（预分配 leaf tensor in-place 导致 autograd 低效，改用自定义 Function 修复）
+
+**Phase 3 — _truncated_rfft2 接入 forward** (commit `24f93e1`):
+- BIREN forward rfft2 改用 1D 分解 + early truncation（避开原生 rfft2 精度问题 + 减少 99% 无用频率计算）
+- rfft2: 26.6ms → 24.0ms, **Fwd+Bwd: 235ms → 133ms**
+
+**Phase 4 — backward early truncation** (commit `3b6fd15`):
+- backward 中 `rfft(dim=-1)` 后立即截断至 `:modes2`，再传 `fft(dim=-2)`，fft 内维度从 129→16 (~8× 减少)
+
+**最终性能 (C=32→64, 256×256, B=4, modes=16):**
 
 | 指标 | 优化前 | 优化后 | 提升 |
 |------|--------|--------|------|
-| Forward | 191.78ms | 95.14ms | **2.0×** |
-| Backward | 102.10ms | 6.45ms | **15.8×** |
-| 端到端 | ~294ms | ~102ms | **2.9×** |
+| Forward (supa, autograd) | 191.78ms | **~48ms** | **4.0×** |
+| Forward (supa, no_grad) | 191.78ms | **~28ms** | **6.8×** |
+| Fwd+Bwd (supa) | ~294ms | **~133ms** | **2.2×** |
 
-详细 profile（优化后）:
-- rfft2: 4.6ms
-- complex_matmul: 9.4ms
-- irfft2 (4×C=16 split + auto-pad): 45ms
-- 其他开销: ~36ms
+> 注：BIREN 服务器负载波动大（28-310ms 范围），相对对比取同一次运行内数据。Fwd+Bwd=133ms 来自 _truncated_rfft2 集成后跑分，Phase 4 backward 优化在 BIREN 上待复测。
 
 ### 3. BIREN GPU 兼容性诊断
 
@@ -230,7 +243,7 @@ python3 biren_pruned_bench.py
 - 1D FFT 分解（ifft+irfft）配合 `n=` 隐式零填充，比 `torch.zeros` + `safe_irfft2` 更高效。
 - 自定义 autograd Function 的 backward 比直接 autograd 追踪 slice 赋值更高效。
 - kernel='supa' 比 kernel='python' 快约 8%（matmul 部分加速）。
-- 剩余差距（48ms vs 34.5ms）主要在 autograd 追踪开销，若比赛测 no_grad 推理模式则已超越。
+- Backward 已做 early truncation（rfft 后截断至 :modes2 再 fft），减少 fft 内维度 ~8×。
 
 **BIREN 实测命令:**
 ```bash
@@ -249,7 +262,7 @@ python3 /root/scripts/biren_optimize.py
 | SpectralConv2d 相对误差 | **实测** — Biren106M | 1.15e-07 vs einsum reference |
 | 梯度反向传播 | **实测** — Biren106M | gradcheck 通过 (float64) |
 | Kernel 后端覆盖 | **实测** — Biren106M | 3/5 后端 (python + supa + matmul), cpp 未编译 |
-| Pruned DFT kernel (BIREN) | ⏳ **待测** | CPU 验证通过 (rel_err=1.89e-06), BIREN 实机待跑 |
+| Pruned DFT kernel (BIREN) | **实测** — Biren106M | 不推荐 (torch.mm 内维度过小), rel_err=1.89e-06 |
 | 官方配置 benchmark (C=32→64, FFT) | **实测** — Biren106M | 64×64: 10.00ms fwd, 256×256: 175.83ms |
 | SUPA elementwise_mul/reduce_sum | **实测** — Biren106M | vs einsum ref err=9.54e-07 |
 | Auto-Tune 四维搜索 | **实测** — Biren106M | 216 组, supa median 14.34ms, best 4.71ms |
@@ -267,7 +280,8 @@ python3 /root/scripts/biren_optimize.py
 | 逐元素运算 (+, *, sum) | ✓ | `elementwise_mul` + `reduce_sum` diff < 1e-6 |
 | ComplexMatmul kernel (python/supa) | ✓ | vs einsum ref err=1.15e-07 |
 | 梯度反向传播 (SUPA) | ✓ | gradcheck 通过 |
-| ChannelSplitIrfft2 autograd Function | ✓ | 7/7 测试通过, gradcheck 验证, fwd=28-48ms |
+| ChannelSplitIrfft2 autograd Function | ✓ | 7/7 测试通过, gradcheck 验证, fwd=28-48ms, backward early truncation |
+| 3D SpectralConv3d | ✓ | 16/16 测试通过 (forward/backward/gradcheck/6 edge cases/einsum ref) |
 | Kernel 多后端切换 | ✓ | python + supa + matmul + pruned 实测通过 (cpp 编译就绪) |
 | Pruned DFT kernel | ✓ | CPU: rel_err=1.89e-06, BIREN: 不推荐 (mm 内维度过小) |
 | Official config benchmark (C=32→64) | ✓ | 3 分辨率实测 (FFT 路径) |
