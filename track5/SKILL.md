@@ -4,7 +4,7 @@ description: >
   面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
   必选题：2D/3D 频域截断 + torch.autograd.Function + torch.utils.cpp_extension (C++/ATen)
   复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum，
-  相对误差 1.16e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
+  相对误差 1.15e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
   LaplacianKernel + Adam/L-BFGS 两阶段训练，相对 L2 误差 0.160%。含 BIREN 适配层
   （环境检测、FFT fallback、显存预算）与 10 段 Agent 开发日志。
 version: 1.0.0
@@ -50,7 +50,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 | 指标 | 目标 | 实际 | 状态 |
 |------|------|------|------|
-| SpectralConv2d 相对误差 | ≤ 1e-4 | **1.16e-07** | 通过 |
+| SpectralConv2d 相对误差 | ≤ 1e-4 | **1.15e-07** | 通过 |
 | SpectralConv3d 前向形状 | — | 正确 | 通过 |
 | 梯度反向传播 | — | gradcheck 通过 (atol=1e-4) | 通过 |
 | PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
@@ -120,7 +120,7 @@ cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
-预期输出：6 项测试全部 PASS（含 kernel='python'|'supa'|'cpp' 多后端覆盖），相对误差 1.16e-07，gradcheck 通过。
+预期输出：6 项测试全部 PASS（含 kernel='python'|'matmul'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
 
 ### 3. PINN 训练 + 可视化
 

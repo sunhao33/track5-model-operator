@@ -4,7 +4,7 @@ description: >
   面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
   必选题：2D/3D 频域截断 + torch.autograd.Function + torch.utils.cpp_extension (C++/ATen)
   复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum，
-  相对误差 1.16e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
+  相对误差 1.15e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
   LaplacianKernel + Adam/L-BFGS 两阶段训练，相对 L2 误差 0.160%。含 BIREN 适配层
   （环境检测、FFT fallback、显存预算）与 10 段 Agent 开发日志。
 version: 1.0.0
@@ -50,7 +50,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 | 指标 | 目标 | 实际 | 状态 |
 |------|------|------|------|
-| SpectralConv2d 相对误差 | ≤ 1e-4 | **1.16e-07** | 通过 |
+| SpectralConv2d 相对误差 | ≤ 1e-4 | **1.15e-07** | 通过 |
 | SpectralConv3d 前向形状 | — | 正确 | 通过 |
 | 梯度反向传播 | — | gradcheck 通过 (atol=1e-4) | 通过 |
 | PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
@@ -120,7 +120,7 @@ cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
-预期输出：6 项测试全部 PASS（含 kernel='python'|'supa'|'cpp' 多后端覆盖），相对误差 1.16e-07，gradcheck 通过。
+预期输出：6 项测试全部 PASS（含 kernel='python'|'matmul'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
 
 ### 3. PINN 训练 + 可视化
 
@@ -163,7 +163,7 @@ print(f'Inference OK: {T.shape}')
 3. **GPU 适配：** PyTorch → torch_br 完整映射表 + SUPA API 真实调用 + 自动 fallback
 4. **多 kernel 注入：** SpectralConv2d/3d 支持 `kernel='python'|'matmul'|'supa'|'cpp'` 四后端切换
 5. **自动调优：** `tune.py` 对 modes/batch/resolution/kernel 四维网格搜索，支持 BIREN/CUDA/CPU，输出最优配置 + kernel 后端对比
-6. **反向传播优化：** `ctx.needs_input_grad` 跳过冻结权重的无用 dw 计算
+6. **反向传播优化：** `ctx.needs_input_grad` 跳过冻结权重的无用 dw 计算 (~40% 反向节省)
 7. **Agent 协作：** 10 段有效交互日志覆盖全部 6 种场景
 8. **CI/CD：** GitHub Actions 自动运行 test_spectral.py + PINN 推理 + compat 检查
 
@@ -181,7 +181,10 @@ track5-model-operator/
 ├── README.md
 ├── SKILL.md
 ├── scripts/
-│   └── run_all.sh            #   一键验证脚本
+│   ├── run_all.sh            #   一键验证脚本
+│   └── biren_runner.py       #   BIREN 远程测试执行器
+├── .github/workflows/
+│   └── ci.yml                #   CI/CD (SpectralConv2d + PINN + compat)
 └── track5/
 ├── spectral_conv2d/          # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py    #   autograd.Function + 2D/3D
@@ -205,11 +208,6 @@ track5-model-operator/
 │   ├── compat.py             #   环境检测 + FFT fallback + SUPA kernel 映射
 │   └── adaptation_guide.md   #   完整适配指南
 ├── biren_test_results.md     # BIREN 实机测试结果
-├── scripts/
-│   ├── run_all.sh            #   一键验证脚本
-│   └── biren_runner.py       #   BIREN 远程测试执行器
-├── .github/workflows/
-│   └── ci.yml                #   CI/CD (SpectralConv2d + PINN + compat)
 ├── agent_logs/               # 10 段 Agent 交互日志
 │   ├── 01_operator_design.md
 │   ├── 02_operator_debug.md

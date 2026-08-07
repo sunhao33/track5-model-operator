@@ -29,7 +29,7 @@ repo: https://github.com/sunhao33/track5-model-operator
 | 评分项 | 占比 | 要求 | 实际 | 得分评估 |
 |--------|------|------|------|----------|
 | 正确性 | 35% | 相对误差 ≤ 1e-4 | **0.0** (与 einsum 参考完全一致) | 满分 |
-| 性能 | 25% | 256×256 benchmark | 前向 9.25ms / 反向 7.56ms (CPU) | — |
+| 性能 | 25% | 256×256 benchmark | 前向 8.37ms / 反向 6.39ms (CPU), BIREN实测见下 | — |
 | 代码质量 | 10% | SUPA/torch.extension | 4 kernel 后端 (python/matmul/supa/cpp) + `torch.extension` (C++/ATen) | — |
 | Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 10 段日志, 6 种场景 | 满分 |
 | 扩展能力 | 15% | 2D + 3D 支持 | `SpectralConv2d` + `SpectralConv3d` | 满分 |
@@ -308,8 +308,8 @@ cd ../biren && python compat.py
 
 | 维度 | 自评 |
 |------|------|
-| 必选题完成度 | 5 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, SUPA 预留映射接口 |
+| 必选题完成度 | 6 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 4 kernel 后端 (python/matmul/supa/cpp) |
 | 进阶题完成度 | L2 = 0.160% (6× 安全余量), 模型+训练+可视化全流程 |
 | BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 |
-| Agent 协作 | 6 段日志, 6 种场景全覆盖 |
-| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, SUSPA 算子接口预留 |
+| Agent 协作 | 10 段日志, 6 种场景全覆盖 |
+| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 4 kernel 后端可切换 |

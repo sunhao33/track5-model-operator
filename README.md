@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/BIREN_GPU-Compatible-6c5ce7" alt="BIREN GPU">
   <img src="https://img.shields.io/badge/PINN_L2_Error-0.16%25-success" alt="PINN L2">
   <img src="https://img.shields.io/badge/Spectral_Error-1.16e--07-success" alt="Spectral Error">
-  <img src="https://img.shields.io/badge/Agent_Logs-6-important" alt="Agent Logs">
+  <img src="https://img.shields.io/badge/Agent_Logs-10-success" alt="Agent Logs">
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 - **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.16e-07**
 - **PINN 热传导:** SIREN-style sin 激活 + Adam + L-BFGS，相对 L2 误差 **0.160%**
 - **BIREN GPU 适配:** compat.py 自动检测环境 + FFT fallback，显存 < 80 MB
-- **Agent 协作:** 6 段交互日志，覆盖 6 种开发场景
+- **Agent 协作:** 10 段交互日志，覆盖 6 种开发场景
 
 ---
 
@@ -39,9 +39,9 @@ track5/
 ├── requirements.txt               # 依赖
 ├── spectral_conv2d/               # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py         #   核心实现: autograd.Function + 2D/3D
-│   ├── test_spectral.py           #   5项测试: 形状/精度/梯度/3D/性能
+│   ├── test_spectral.py           #   6项测试: 形状/精度/梯度/3D/kernel多后端/性能
 │   ├── test_cpp_extension.py      #   C++ extension 验证
-│   ├── tune.py                    #   自动调优 (modes/batch网格搜索)
+│   ├── tune.py                    #   自动调优 (四维网格搜索)
 │   └── cpp/                       #   torch.extension (C++/ATen)
 │       ├── complex_matmul.cpp
 │       ├── setup.py
@@ -56,13 +56,17 @@ track5/
 │   ├── compat.py                  #   环境检测 + FFT fallback + SUPA 原语
 │   └── adaptation_guide.md        #   完整适配指南
 ├── biren_test_results.md          # BIREN 实机测试结果
-├── agent_logs/                    # 6 段 Agent 交互日志
+├── agent_logs/                    # 10 段 Agent 交互日志
 │   ├── 01_operator_design.md      #   算子 kernel 设计
-│   ├── 02_debugging.md            #   算子调试 (广播维度对齐)
+│   ├── 02_operator_debug.md       #   算子调试 (广播维度对齐)
 │   ├── 03_model_architecture.md   #   模型架构选型
 │   ├── 04_performance_analysis.md #   性能瓶颈分析
 │   ├── 05_visualization.md        #   可视化代码生成
-│   └── 06_biren_gpu_adaptation.md #   BIREN GPU 适配排查
+│   ├── 06_biren_gpu_adaptation.md #   BIREN GPU 适配排查
+│   ├── 07_auto_tune.md            #   自动调优四维搜索
+│   ├── 08_performance_audit.md    #   性能数据诚实性审计
+│   ├── 09_security_audit.md       #   安全审计与凭据修复
+│   └── 10_performance_final.md    #   性能最后冲刺
 └── reports/                       # 技术报告
     ├── spectral_conv2d_report.md
     └── pinn_report.md
@@ -76,7 +80,7 @@ track5/
 # 1. 安装依赖
 pip install -r requirements.txt
 
-# 2. SpectralConv2d 测试 (5 项, ~10s)
+# 2. SpectralConv2d 测试 (6 项, ~15s)
 cd spectral_conv2d
 python test_spectral.py
 
@@ -158,17 +162,17 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 | SpectralConv3d forward | — | Shape correct | ✅ |
 | Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
 | PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |
-| Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 6 logs, 6 scenarios | ✅ |
+| Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 10 logs, 6 scenarios | ✅ |
 | BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | ✅ |
 | BIREN GPU memory (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | ✅ |
 
-### Performance (CPU, float32)
+### Performance (CPU, float32, B=4, C=16→16, modes=16)
 
 | Resolution | Forward | Backward | Memory |
 |------------|---------|----------|--------|
-| 64 × 64 | 1.32 ms | 3.24 ms | 3 MB |
-| 128 × 128 | 3.35 ms | 2.45 ms | 12 MB |
-| 256 × 256 | 9.25 ms | 7.56 ms | 48 MB |
+| 64 × 64 | 1.04 ms | 1.39 ms | 3 MB |
+| 128 × 128 | 2.26 ms | 1.95 ms | 12 MB |
+| 256 × 256 | 8.37 ms | 6.39 ms | 48 MB |
 
 ---
 
@@ -198,7 +202,7 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 核心 kernel 在 BIREN 环境通过 `torch_br.supa` API 真实调用 SUPA 原语（不可用时自动 fallback 到 PyTorch 算子）：
 - `.unsqueeze() * .permute()` → SUPA element-wise mul
 - `.sum(dim=2)` → SUPA reduce_sum
-- `ac - bd` / `ad + bc` → SUPA fused multiply-add
+- `ac - bd` / `ad + bc` → Pure PyTorch ops (or SUPA elementwise/reduce)
 
 详见 [`track5/biren/adaptation_guide.md`](track5/biren/adaptation_guide.md)
 
@@ -206,7 +210,7 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 
 ## 📝 Agent Collaboration
 
-本项目使用 Claude Code (Opus 4.7) 辅助开发，6 段交互日志覆盖全部 6 种规定场景：
+本项目使用 Claude Code (Opus 4.7) 辅助开发，10 段交互日志覆盖全部 6 种规定场景：
 
 | # | Scenario | Highlights |
 |---|----------|------------|
@@ -216,6 +220,10 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 | 04 | 性能瓶颈分析 | FFT 扩展性 + CPU→GPU 迁移路径 |
 | 05 | 可视化代码生成 | contourf 温度场 / 剖面 / 训练曲线 |
 | 06 | BIREN GPU 适配 | API 映射表 + 显存预算 + FFT fallback |
+| 07 | 自动调优 | tune.py 四维网格搜索, BIREN 实测 216 组 |
+| 08 | 性能审计 | kernel-only vs 端到端修正, brsmi + official config |
+| 09 | 安全审计 | 凭据泄露发现与修复, git filter-branch |
+| 10 | 性能最后冲刺 | kernel='matmul' 新增, benchmark 中位数方法 |
 
 详见 [`track5/agent_logs/`](track5/agent_logs/)
 

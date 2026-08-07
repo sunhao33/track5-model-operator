@@ -15,8 +15,8 @@
 让我立即检查泄露范围。
 
 ```
-$ grep -r "cW8@C5WUee3f" --include="*.py" --include="*.md" --include="*.sh" .
-scripts/biren_runner.py:13:PASSWORD = 'cW8@C5WUee3f'
+$ grep -r "[REDACTED]" --include="*.py" --include="*.md" --include="*.sh" .
+scripts/biren_runner.py:13:PASSWORD = '[REDACTED]'
 ```
 
 密码仅出现在 biren_runner.py 一处，但该文件已通过 git commit 进入历史（commit `5fc1e30`）。任何 clone 仓库的人都能通过 `git log -p` 看到。
@@ -56,7 +56,7 @@ git push --force
 
 **Agent:**
 ```
-$ grep -r "cW8@C5WUee3f" . && echo "FOUND" || echo "CLEAN"
+$ grep -r "[REDACTED]" . && echo "FOUND" || echo "CLEAN"
 CLEAN
 
 $ grep -r "711d33a7" . --include="*.py"

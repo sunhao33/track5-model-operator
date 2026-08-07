@@ -6,7 +6,7 @@ Tests:
   2. Relative error (vs independent einsum reference)
   3. Gradient backpropagation + gradcheck
   4. 3D SpectralConv3d forward
-  5. Kernel backend coverage (python/supa/cpp)
+  5. Kernel backend coverage (python/matmul/supa/cpp)
   6. Performance benchmark (64x64, 128x128, 256x256)
 """
 
@@ -144,8 +144,8 @@ def test_kernel_backends():
 
     # Detect C++ extension availability
     try:
-        from complex_matmul_wrapper import complex_matmul_2d_forward
-        backends['cpp'] = True
+        from cpp.complex_matmul_wrapper import cpp_available
+        backends['cpp'] = cpp_available()
     except ImportError:
         pass
 

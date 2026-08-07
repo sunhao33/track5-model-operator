@@ -36,8 +36,9 @@ def _detect_kernels():
     except ImportError:
         pass
     try:
-        from complex_matmul_wrapper import complex_matmul_2d_forward
-        kernels.append('cpp')
+        from cpp.complex_matmul_wrapper import cpp_available
+        if cpp_available():
+            kernels.append('cpp')
     except ImportError:
         pass
     return kernels

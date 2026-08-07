@@ -129,8 +129,8 @@ class SpectralConv2d(nn.Module):
         self._cpp_forward = None
         if kernel == 'cpp':
             try:
-                from complex_matmul_wrapper import complex_matmul_2d_forward
-                self._cpp_forward = complex_matmul_2d_forward
+                from cpp.complex_matmul_wrapper import ComplexMatmul2dCpp
+                self._cpp_forward = ComplexMatmul2dCpp
                 self._has_cpp = True
             except ImportError:
                 pass
@@ -151,7 +151,7 @@ class SpectralConv2d(nn.Module):
         if self.kernel == 'supa' and SupaComplexMatmul is not None:
             return SupaComplexMatmul.forward_2d(xr, xi, wr, wi)
         elif self.kernel == 'cpp' and self._has_cpp:
-            return self._cpp_forward(xr, xi, wr, wi)
+            return self._cpp_forward.apply(xr, xi, wr, wi)
         return ComplexMatmulFunction.apply(xr, xi, wr, wi)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -203,8 +203,8 @@ class SpectralConv3d(nn.Module):
         self._cpp_forward = None
         if kernel == 'cpp':
             try:
-                from complex_matmul_wrapper import complex_matmul_3d_forward
-                self._cpp_forward = complex_matmul_3d_forward
+                from cpp.complex_matmul_wrapper import ComplexMatmul3dCpp
+                self._cpp_forward = ComplexMatmul3dCpp
                 self._has_cpp = True
             except ImportError:
                 pass
@@ -222,12 +222,12 @@ class SpectralConv3d(nn.Module):
         if self.kernel == 'matmul':
             xc = torch.view_as_complex(torch.stack([xr, xi], dim=-1))
             wc = torch.view_as_complex(torch.stack([wr, wi], dim=-1))
-            out = torch.einsum('bimno,iomno->bomno', xc, wc)
+            out = torch.einsum('bimno,ijmno->bjmno', xc, wc)
             return out.real, out.imag
         if self.kernel == 'supa' and SupaComplexMatmul is not None:
             return SupaComplexMatmul.forward_3d(xr, xi, wr, wi)
         elif self.kernel == 'cpp' and self._has_cpp:
-            return self._cpp_forward(xr, xi, wr, wi)
+            return self._cpp_forward.apply(xr, xi, wr, wi)
         return ComplexMatmulFunction.apply(xr, xi, wr, wi)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:

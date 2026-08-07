@@ -7,8 +7,8 @@
   <img src="https://img.shields.io/badge/PyTorch-2.0+-ee4c2c?logo=pytorch&logoColor=white" alt="PyTorch">
   <img src="https://img.shields.io/badge/BIREN_GPU-Compatible-6c5ce7" alt="BIREN GPU">
   <img src="https://img.shields.io/badge/PINN_L2_Error-0.16%25-success" alt="PINN L2">
-  <img src="https://img.shields.io/badge/Spectral_Error-0.0-success" alt="Spectral Error">
-  <img src="https://img.shields.io/badge/Agent_Logs-6-important" alt="Agent Logs">
+  <img src="https://img.shields.io/badge/Spectral_Error-1.15e--07-success" alt="Spectral Error">
+  <img src="https://img.shields.io/badge/Agent_Logs-10-success" alt="Agent Logs">
 </p>
 
 <p align="center">
@@ -23,10 +23,10 @@
 
 ### 🎯 核心亮点
 
-- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **0.0**
+- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.15e-07**
 - **PINN 热传导:** SIREN-style sin 激活 + Adam + L-BFGS，相对 L2 误差 **0.160%**
 - **BIREN GPU 适配:** compat.py 自动检测环境 + FFT fallback，显存 < 80 MB
-- **Agent 协作:** 6 段交互日志，覆盖 6 种开发场景
+- **Agent 协作:** 10 段交互日志，覆盖 6 种开发场景
 
 ---
 
@@ -38,7 +38,7 @@ track5/
 ├── requirements.txt               # 依赖
 ├── spectral_conv2d/               # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py         #   核心实现: autograd.Function + 2D/3D
-│   └── test_spectral.py           #   5项测试: 形状/精度/梯度/3D/性能
+│   ├── test_spectral.py           #   6项测试: 形状/精度/梯度/3D/kernel多后端/性能
 ├── pinn/                          # [进阶题A] PINN 热传导
 │   ├── model.py                   #   MLP + LaplacianKernel (autograd.grad)
 │   ├── train.py                   #   Adam + L-BFGS + 解析解 + 误差计算
@@ -68,7 +68,7 @@ track5/
 # 1. 安装依赖
 pip install -r requirements.txt
 
-# 2. SpectralConv2d 测试 (5 项, ~10s)
+# 2. SpectralConv2d 测试 (6 项, ~15s)
 cd spectral_conv2d
 python test_spectral.py
 
@@ -150,7 +150,7 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 | SpectralConv3d forward | — | Shape correct | ✅ |
 | Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
 | PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |
-| Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 6 logs, 6 scenarios | ✅ |
+| Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 10 logs, 6 scenarios | ✅ |
 | BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | ✅ |
 | BIREN GPU memory (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | ✅ |
 
@@ -158,9 +158,9 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
 | Resolution | Forward | Backward | Memory |
 |------------|---------|----------|--------|
-| 64 × 64 | 1.32 ms | 3.24 ms | 3 MB |
-| 128 × 128 | 3.35 ms | 2.45 ms | 12 MB |
-| 256 × 256 | 9.25 ms | 7.56 ms | 48 MB |
+| 64 × 64 | 1.04 ms | 1.39 ms | 3 MB |
+| 128 × 128 | 2.26 ms | 1.95 ms | 12 MB |
+| 256 × 256 | 8.37 ms | 6.39 ms | 48 MB |
 
 ---
 
@@ -190,7 +190,7 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 核心 kernel 的广播乘 + reduce_sum 模式可直接映射 SUPA 原语：
 - `.unsqueeze() * .permute()` → SUPA element-wise mul
 - `.sum(dim=2)` → SUPA reduce_sum
-- `ac - bd` / `ad + bc` → SUPA fused multiply-add
+- `ac - bd` / `ad + bc` → Pure PyTorch ops (or SUPA elementwise/reduce)
 
 详见 [`biren/adaptation_guide.md`](biren/adaptation_guide.md)
 
