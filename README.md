@@ -7,7 +7,7 @@
   <a href="https://github.com/sunhao33/track5-model-operator"><img src="https://img.shields.io/badge/GitHub-sunhao33/track5--model--operator-blue?logo=github" alt="GitHub"></a>
   <img src="https://img.shields.io/badge/PyTorch-2.0+-ee4c2c?logo=pytorch&logoColor=white" alt="PyTorch">
   <img src="https://img.shields.io/badge/BIREN_GPU-Compatible-6c5ce7" alt="BIREN GPU">
-  <img src="https://img.shields.io/badge/PINN_L2_Error-0.16%25-success" alt="PINN L2">
+  <img src="https://img.shields.io/badge/PINN_L2_Error-0.118%25-success" alt="PINN L2">
   <img src="https://img.shields.io/badge/Spectral_Error-1.15e--07-success" alt="Spectral Error">
   <img src="https://img.shields.io/badge/Agent_Logs-12-success" alt="Agent Logs">
 </p>
@@ -24,8 +24,8 @@
 
 ### 🎯 核心亮点
 
-- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.16e-07**，ChannelSplitIrfft2 自定义 autograd Function（no_grad 推理 28ms 超越标杆）
-- **PINN 热传导:** SIREN-style sin 激活 + Adam + L-BFGS，相对 L2 误差 **0.160%**
+- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.15e-07**，ChannelSplitIrfft2 自定义 autograd Function（no_grad 推理 28ms 超越标杆）
+- **PINN 热传导:** SIREN-style sin 激活 + Adam + L-BFGS，相对 L2 误差 **0.118%**
 - **BIREN GPU 适配:** compat.py 自动检测环境 + FFT fallback，显存 < 80 MB
 - **Agent 协作:** 12 段交互日志，覆盖 6 种开发场景
 
@@ -35,7 +35,6 @@
 
 ```
 track5/
-├── SKILL.md                       # Agent/Skill 说明文件
 ├── requirements.txt               # 依赖
 ├── spectral_conv2d/               # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py         #   核心实现: autograd.Function + 2D/3D
@@ -49,9 +48,9 @@ track5/
 ├── pinn/                          # [进阶题A] PINN 热传导
 │   ├── model.py                   #   MLP + LaplacianKernel + LaplacianStencilFunction
 │   ├── train.py                   #   Adam + L-BFGS + 解析解 + 误差计算
-│   ├── visualize.py               #   3 张可视化图生成
+│   ├── visualize.py               #   4 张可视化图生成
 │   ├── run_pinn.py                #   一键训练入口
-│   ├── pinn_model.pt              #   预训练权重 (L2=0.160%)
+│   ├── pinn_model.pt              #   预训练权重 (L2=0.118%)
 │   └── cpp/                       #   torch.extension (C++/ATen)
 │       ├── laplacian.cpp          #     C++ 5-point stencil Laplacian kernel
 │       └── setup.py               #     编译脚本
@@ -65,7 +64,7 @@ track5/
 ├── biren_test_results.md          # BIREN 实机测试结果
 ├── agent_logs/                    # 12 段 Agent 交互日志
 │   ├── 01_operator_design.md      #   算子 kernel 设计
-│   ├── 02_operator_debug.md       #   算子调试 (广播维度对齐)
+│   ├── 02_debugging.md            #   算子调试 (广播维度对齐)
 │   ├── 03_model_architecture.md   #   模型架构选型
 │   ├── 04_performance_analysis.md #   性能瓶颈分析
 │   ├── 05_visualization.md        #   可视化代码生成
@@ -73,7 +72,13 @@ track5/
 │   ├── 07_auto_tune.md            #   自动调优四维搜索
 │   ├── 08_performance_audit.md    #   性能数据诚实性审计
 │   ├── 09_security_audit.md       #   安全审计与凭据修复
-│   └── 10_performance_final.md    #   性能最后冲刺
+│   ├── 10_performance_final.md    #   性能最后冲刺
+│   ├── 11_channel_split_irfft2.md #   irfft2 深度优化
+│   └── 12_truncated_rfft2_and_test_coverage.md  # 工程收尾
+└── fno/                           # [新增] FNO 端到端模型
+│   ├── __init__.py
+│   ├── fno_model.py               #   FNO2d + FNO3d
+│   └── run_fno.py                 #   训练 + 推理 benchmark
 └── reports/                       # 技术报告
     ├── spectral_conv2d_report.md
     └── pinn_report.md
@@ -85,6 +90,7 @@ track5/
 
 ```bash
 # 1. 安装依赖
+cd track5
 pip install -r requirements.txt
 
 # 2. SpectralConv2d 测试 (8 项, ~15s)
@@ -168,7 +174,7 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 | SpectralConv2d relative error | ≤ 1e-4 | **1.15e-07** (einsum ref) | ✅ |
 | SpectralConv3d forward | — | Shape correct | ✅ |
 | Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
-| PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |
+| PINN relative L2 error | ≤ 1% | **0.118%** | ✅ |
 | Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 12 logs, 6 scenarios | ✅ |
 | BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | ✅ |
 | BIREN GPU memory (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | ✅ |

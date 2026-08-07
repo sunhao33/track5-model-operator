@@ -32,14 +32,14 @@ header() {
 }
 
 # ------------------------------------------------------------------
-# Step 1: SpectralConv2d correctness (6 tests)
+# Step 1: SpectralConv2d correctness (8 tests)
 # ------------------------------------------------------------------
-header "Step 1/4: SpectralConv2d Correctness (6 tests)"
+header "Step 1/4: SpectralConv2d Correctness (8 tests)"
 
 cd "$TRACK5_DIR/spectral_conv2d"
 info "Running test_spectral.py ..."
 python3 test_spectral.py
-info "SpectralConv2d: 6/6 tests passed."
+info "SpectralConv2d: 8/8 tests passed."
 
 # ------------------------------------------------------------------
 # Step 2: BIREN GPU compatibility & brsmi memory
@@ -57,7 +57,7 @@ info "BIREN compat: OK."
 header "Step 3/4: PINN Forward Inference"
 
 cd "$TRACK5_DIR/pinn"
-info "Loading pretrained weights (L2=0.160%) ..."
+info "Loading pretrained weights (L2=0.118%) ..."
 python3 -c "
 import torch
 from model import PINN
@@ -105,9 +105,9 @@ for hw in [64, 128]:
 # ------------------------------------------------------------------
 header "All Checks Passed"
 
-echo "  SpectralConv2d:  6/6 tests, einsum ref err = 1.15e-07"
+echo "  SpectralConv2d:  8/8 tests, einsum ref err = 1.15e-07"
 echo "  BIREN compat:    device detection + FFT fallback + SUPA kernel mapping"
-echo "  PINN inference:  L2 = 0.160%, pretrained weights OK"
+echo "  PINN inference:  L2 = 0.118%, pretrained weights OK"
 echo "  Auto-tune:       default + official config benchmarked"
 echo ""
 echo "Full verification complete."

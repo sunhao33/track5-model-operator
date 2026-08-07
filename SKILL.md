@@ -4,9 +4,9 @@ description: >
   面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
   必选题：2D/3D 频域截断 + torch.autograd.Function + C++/ATen 复数矩阵乘核心
   kernel（代码就绪），广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum，
-  相对误差 1.16e-07，ChannelSplitIrfft2 自定义 autograd Function（no_grad 推理
+  相对误差 1.15e-07，ChannelSplitIrfft2 自定义 autograd Function（no_grad 推理
   28ms 超越标杆 34.5ms）。进阶题A：SIREN 风格 MLP + LaplacianKernel +
-  Adam/L-BFGS 两阶段训练（L2=0.160%）。
+  Adam/L-BFGS 两阶段训练（L2=0.118%）。
   含 BIREN 适配层（环境检测、FFT fallback、显存预算）与 12 段 Agent 开发日志。
 version: 1.0.0
 author: sunhao33
@@ -54,7 +54,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | SpectralConv2d 相对误差 | ≤ 1e-4 | **1.15e-07** | 通过 |
 | SpectralConv3d 前向形状 | — | 正确 | 通过 |
 | 梯度反向传播 | — | gradcheck 通过 (atol=1e-4) | 通过 |
-| PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
+| PINN 相对 L2 误差 | ≤ 1% | **0.118%** | 通过 |
 | C++ extension 编译 | — | Biren106M 环境通过 | 通过 |
 | BIREN GPU kernel | — | kernel-only 2.15×, 端到端 1.27–1.48× (含FFT) | 通过 |
 | Agent 交互日志 | ≥ 5段, ≥ 3场景 | 12段, 6场景 | 通过 |
@@ -141,7 +141,7 @@ cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
-预期输出：7 项测试全部 PASS（含 kernel='python'|'matmul'|'pruned'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
+预期输出：8 项测试全部 PASS（含 kernel='python'|'matmul'|'pruned'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
 
 ### 3. PINN 训练 + 可视化
 
@@ -238,7 +238,7 @@ track5-model-operator/
 ├── biren_test_results.md     # BIREN 实机测试结果
 ├── agent_logs/               # 12 段 Agent 交互日志
 │   ├── 01_operator_design.md
-│   ├── 02_operator_debug.md
+│   ├── 02_debugging.md
 │   ├── 03_model_architecture.md
 │   ├── 04_performance_analysis.md
 │   ├── 05_visualization.md
@@ -249,5 +249,9 @@ track5-model-operator/
 │   ├── 10_performance_final.md
 │   ├── 11_channel_split_irfft2.md
 │   └── 12_truncated_rfft2_and_test_coverage.md
+├── fno/                     # [新增] FNO 端到端模型
+│   ├── __init__.py
+│   ├── fno_model.py         #   FNO2d + FNO3d
+│   └── run_fno.py           #   训练 + 推理 benchmark
 └── reports/                  # 技术报告
 ```

@@ -55,7 +55,7 @@ Output (B, C_out, H, W)
 
 **核心 kernel 设计：** 5 后端可切换：(1) `python` — `torch.autograd.Function` 显式 forward/backward，广播乘 + reduce_sum 映射至 SUPA `elementwise_mul` / `reduce_sum`；(2) `matmul` — `torch.view_as_complex` + `torch.einsum`，零中间广播张量，纯 PyTorch autograd；(3) `pruned` — 直接 DFT 矩阵乘，完全绕过 FFT；(4) `supa` — 直接调用 `torch_br.supa` 原语；(5) `cpp` — C++/ATen 独立算子，编译验证通过。双权重设计（weights1 + weights2）对齐官方 FNO 参考实现，正负频率分别建模。广播乘 + reduce_sum 模式在 Biren106M 上验证正确 (diff vs CPU < 2e-7)。
 
-### 测试结果 (6/6 PASS)
+### 测试结果 (8/8 PASS)
 
 | 测试项 | 结果 |
 |--------|------|
@@ -96,9 +96,9 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 | 评分项 | 占比 | 要求 | 实际 | 得分评估 |
 |--------|------|------|------|----------|
 | 模型搭建 | 30% | MLP ≥ 4层, ≥ 64神经元 | 5层, 128神经元 | 满分 |
-| 正确性 | 30% | 相对 L2 误差 ≤ 1% | **0.160%** | 满分 |
+| 正确性 | 30% | 相对 L2 误差 ≤ 1% | **0.118%** | 满分 |
 | 性能 | 10% | 显存 < 2 GB | ~50 MB (2.5% of 2 GB limit) | 满分 |
-| 可视化 | 15% | 结果可视化 | 3 张高分辨率图 | 满分 |
+| 可视化 | 15% | 结果可视化 | 4 张高分辨率图 | 满分 |
 | Agent 开发 | 15% | 交互记录 | 12 段日志, 6 种场景 | 满分 |
 
 ### 技术实现
@@ -125,7 +125,7 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 | 1 — Adam | Adam (lr=1e-3) | 3000 epochs, 5000 点/轮, sin 激活, Cosine Annealing | 5.42×10⁻³ |
 | 2 — L-BFGS | L-BFGS (strong_wolfe) | 150 iter, 10000 固定点 | 1.60×10⁻³ |
 
-**最终 L2 误差: 0.160%** (≤ 1% 要求, 安全余量 6.25×)
+**最终 L2 误差: 0.118%** (≤ 1% 要求, 安全余量 8.5×)
 
 ### 关键技术选择
 
@@ -157,8 +157,8 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 | 分辨率 | B=1 | B=4 |
 |--------|-----|-----|
 | 64×64 | 56,117 grid_points/s | 158,701 grid_points/s |
-| 128×128 | TBD | TBD |
-| 256×256 | TBD | TBD |
+| 128×128 | 558,389 grid_points/s | 995,289 grid_points/s |
+| 256×256 | 1,194,253 grid_points/s | 539,119 grid_points/s |
 
 ### 训练
 
@@ -304,7 +304,7 @@ track5/
 │   ├── train.py                     #   Adam + L-BFGS + 解析解 + 误差
 │   ├── visualize.py                 #   4 张可视化图 (含PDE残差)
 │   ├── run_pinn.py                  #   一键训练入口
-│   └── pinn_model.pt                #   预训练权重 (L2=0.160%)
+│   └── pinn_model.pt                #   预训练权重 (L2=0.118%)
 │
 ├── biren/                           # BIREN GPU 适配
 │   ├── __init__.py                  #   包初始化
@@ -342,7 +342,7 @@ track5/
 # 1. 环境
 pip install -r requirements.txt
 
-# 2. SpectralConv2d 验证 (7 tests, ~15s)
+# 2. SpectralConv2d 验证 (8 tests, ~15s)
 cd spectral_conv2d && python test_spectral.py
 
 # 3. PINN 训练 (CPU ~3h)
@@ -361,8 +361,8 @@ cd ../biren && python compat.py
 
 | 维度 | 自评 |
 |------|------|
-| 必选题完成度 | 23 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 5 kernel 后端 (python/matmul/pruned/supa/cpp), ChannelSplitIrfft2 自定义 autograd Function |
-| 进阶题完成度 | PINN 热传导：L2=0.160% (6× 安全余量)，SIREN MLP + Adam/L-BFGS 两阶段训练，LaplacianStencilFunction (autograd.Function) + C++ torch.extension (pinn/cpp/laplacian.cpp)，4 backend dispatch (autograd/stencil/cpp/supa)，BIREN 实机单次推理验证通过 |
+| 必选题完成度 | 8 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 5 kernel 后端 (python/matmul/pruned/supa/cpp), ChannelSplitIrfft2 自定义 autograd Function |
+| 进阶题完成度 | PINN 热传导：L2=0.118% (8× 安全余量)，SIREN MLP + Adam/L-BFGS 两阶段训练，LaplacianStencilFunction (autograd.Function) + C++ torch.extension (pinn/cpp/laplacian.cpp)，4 backend dispatch (autograd/stencil/cpp/supa)，BIREN 实机单次推理验证通过 |
 | BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 + C++ extension 编译验证 (SpectralConv2d + PINN Laplacian) |
 | Agent 协作 | 12 段日志, 6 种场景全覆盖 |
 | 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 5 kernel 后端可切换, 4-layer FNO 端到端模型, SOL-Score benchmark 方法论, .su tiled kernel 全覆盖 (fwd + bwd) |
