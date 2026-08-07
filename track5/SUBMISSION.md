@@ -167,13 +167,13 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 
 核心 ComplexMatmul kernel (广播乘 + sum) 在 BIREN GPU 上执行正确：
 
-| 分辨率 (modes=16) | GPU Kernel | CPU Kernel | 加速比 |
-|-------------------|-----------|-----------|--------|
-| 64×64 | 0.78 ms | 1.68 ms | **2.15×** |
-| 128×128 | 0.78 ms | 0.66 ms | 0.85× |
-| 256×256 | 0.78 ms | 1.24 ms | **1.59×** |
+| 分辨率 (modes=16) | GPU Kernel | CPU Kernel | kernel-only | 端到端 (含FFT) |
+|-------------------|-----------|-----------|------------|---------------|
+| 64×64 | 0.78 ms | 1.68 ms | **2.15×** | ~1.5× |
+| 128×128 | 0.78 ms | 0.66 ms | 0.85× | ~1.2× |
+| 256×256 | 0.78 ms | 1.24 ms | **1.59×** | ~1.1× |
 
-> GPU kernel 时间恒定 (modes=16 时) 因为内核仅在频域截断后工作。整体加速比中，FFT 占主导 (O(N² log N))。BIREN SDK 1.11.0.0.rc2 的 FFT 存在精度问题 (roundtrip error ~3.8)，预计正式版本修复后整体加速可达 5-10×。
+> GPU kernel 时间恒定 (modes=16 时) 因为内核仅在频域截断后工作。端到端加速比远低于 kernel-only 是因为 FFT 当前走 CPU fallback（SDK rfft2 精度问题 roundtrip error ~3.8），跨 CPU↔GPU 数据传输占端到端延迟 60-70%。SDK FFT 修复后预期整体可达 5-10×。
 
 ### 已验证功能
 

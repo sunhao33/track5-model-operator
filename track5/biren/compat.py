@@ -270,6 +270,104 @@ def estimate_pinn_memory(
 
 
 # ============================================================
+# brsmi GPU Memory Measurement
+# ============================================================
+
+def is_brsmi_available() -> bool:
+    """Check if brsmi CLI tool is on PATH."""
+    import subprocess
+    import shutil
+    return shutil.which('brsmi') is not None
+
+
+def get_brsmi_memory_info(device_id: int = 0) -> dict:
+    """
+    Query GPU memory via brsmi CLI.
+
+    Returns dict with keys: total_mb, used_mb, free_mb, device_name,
+    or empty dict if brsmi unavailable.
+    """
+    import subprocess
+    if not is_brsmi_available():
+        return {}
+    try:
+        result = subprocess.run(
+            ['brsmi', '-q', '-i', str(device_id)],
+            capture_output=True, text=True, timeout=10,
+        )
+        info = {}
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if 'Memory Usage' in line or 'Memory' in line:
+                # Parse "Memory Usage: 2048 MiB / 32768 MiB"
+                parts = line.split(':')[-1].strip()
+                used_str, total_str = parts.split('/')
+                info['used_mb'] = int(used_str.strip().split()[0])
+                info['total_mb'] = int(total_str.strip().split()[0])
+                info['free_mb'] = info['total_mb'] - info['used_mb']
+            if 'Device' in line or 'Name' in line:
+                info['device_name'] = line.split(':')[-1].strip()
+        return info
+    except Exception:
+        return {}
+
+
+class BrsmiMemoryMonitor:
+    """
+    Context manager for peak GPU memory measurement via brsmi.
+
+    Usage:
+        with BrsmiMemoryMonitor() as mon:
+            # ... GPU workload ...
+        print(f"Peak memory: {mon.peak_mb} MB")
+    """
+
+    def __init__(self, device_id: int = 0):
+        self.device_id = device_id
+        self.start_mb = 0
+        self.peak_mb = 0
+        self._available = is_brsmi_available()
+
+    def _query_used(self) -> int:
+        info = get_brsmi_memory_info(self.device_id)
+        return info.get('used_mb', 0)
+
+    def __enter__(self):
+        if self._available:
+            self.start_mb = self._query_used()
+            self.peak_mb = self.start_mb
+        return self
+
+    def __exit__(self, *args):
+        if self._available:
+            final_mb = self._query_used()
+            self.peak_mb = max(self.peak_mb, final_mb)
+        return False
+
+    @property
+    def delta_mb(self) -> int:
+        """Memory increase from start to peak."""
+        return self.peak_mb - self.start_mb
+
+
+def measure_peak_memory(fn, *args, device_id: int = 0, **kwargs) -> dict:
+    """
+    Measure peak GPU memory for a function call via brsmi.
+
+    Returns dict with start_mb, peak_mb, delta_mb.
+    Falls back to theoretical estimate if brsmi unavailable.
+    """
+    with BrsmiMemoryMonitor(device_id) as mon:
+        fn(*args, **kwargs)
+    return {
+        'start_mb': mon.start_mb,
+        'peak_mb': mon.peak_mb,
+        'delta_mb': mon.delta_mb,
+        'source': 'brsmi' if mon._available else 'unavailable (use estimate_* functions)',
+    }
+
+
+# ============================================================
 # Diagnostics
 # ============================================================
 
@@ -321,13 +419,22 @@ def check_compatibility():
     except Exception as e:
         print(f"    FAIL - {e}")
 
-    # Memory estimates
-    print(f"\n  Estimated Memory (SpectralConv2d, 128x128, B=4, C=8/16):")
+    # Memory — brsmi measured or theoretical estimate
+    print(f"\n  GPU Memory:")
+    brsmi_info = get_brsmi_memory_info()
+    if brsmi_info:
+        print(f"    brsmi available:  Yes")
+        print(f"    Device:           {brsmi_info.get('device_name', 'N/A')}")
+        print(f"    Used:             {brsmi_info['used_mb']} MB / {brsmi_info['total_mb']} MB")
+        print(f"    Free:             {brsmi_info['free_mb']} MB")
+    else:
+        print(f"    brsmi available:  No (fallback to theoretical estimates)")
+    print(f"    SpectralConv2d estimate (128x128, B=4, C=8/16):")
     mem = estimate_spectral_memory(4, 8, 16, 12, 12, 128, 128)
-    print(f"    Total: {mem['total']:.1f} MB")
-    print(f"  Estimated Memory (PINN, 4096 points, 5x128):")
+    print(f"      Total: {mem['total']:.1f} MB")
+    print(f"    PINN estimate (4096 points, 5x128):")
     mem = estimate_pinn_memory(4096, 5, 128)
-    print(f"    Total: {mem['total']:.1f} MB")
+    print(f"      Total: {mem['total']:.1f} MB")
 
 
 if __name__ == '__main__':

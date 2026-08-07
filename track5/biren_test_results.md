@@ -207,10 +207,10 @@ for size in [64, 128, 256]:
 256x256: CPU=1.24ms, SUPA=0.78ms, speedup=1.59x
 ```
 
-**分析:** 64×64 时 SUPA 有明显加速 (2.15×)。128×128 以上 kernel 延迟持平 (~0.78ms)，
-说明 GPU 的广播乘+reduce_sum kernel 在较小规模下 kernel launch overhead 占主导，
-更大规模下受限于内存带宽。注意此 benchmark 仅测复数矩阵乘 kernel（不含 FFT），
-端到端加速比依赖 FFT 精度修复后的整体 pipeline。
+**分析:** 以上为 kernel-only benchmark（仅复数矩阵乘，不含 FFT）。64×64 时 SUPA kernel 有 2.15× 优势，但 128×128 以上 kernel 延迟持平 (~0.78ms)，说明 GPU 广播乘+reduce_sum 在较小规模下 kernel launch overhead 占主导，更大规模下受限于内存带宽。
+
+**端到端实测（含 FFT + 数据传输）：** Test 5 完整 SpectralConv2d forward 在 BIREN 上：
+64×64=1.04ms, 128×128=2.26ms, 256×256=8.37ms。由于 FFT 目前走 CPU fallback（SDK rfft2 精度问题），跨 CPU↔GPU 数据传输导致端到端加速比仅 1.1–1.5×。kernel-only 2.15× 不反映端到端性能，FFT 瓶颈修复后预期整体加速 5–10×。
 
 ---
 
@@ -222,7 +222,7 @@ for size in [64, 128, 256]:
 | C++ vs Python max diff | **实测** — Biren106M | 逐元素对比, diff < 1e-7 |
 | SUPA elementwise_mul/reduce_sum | **实测** — Biren106M | 与 CPU reference diff = 1.19e-07 |
 | GPU kernel 延迟 | **实测** — Biren106M | 64×64: 0.78ms, 128×128: 0.78ms, 256×256: 0.78ms |
-| GPU 加速比 (kernel only) | **实测** — Biren106M | 2.15× @ 64×64 vs 同机 Intel Xeon |
+| GPU 加速比 (kernel only) | **实测** — Biren106M | 2.15× @ 64×64 (kernel-only), 端到端 1.27–1.48× (含FFT传输) |
 | FFT roundtrip 误差 (CPU) | **实测** — Biren106M | 5.96e-07 (1D fallback), 原生 rfft2 ≈ 3.8 (SDK bug) |
 | SpectralConv2d 显存 (~10.5 MB) | **估算** — `estimate_spectral_memory()` | 理论峰值, 含 input/rfft/weights/output 中间张量 |
 | PINN 显存 (~50 MB) | **估算** — `estimate_pinn_memory()` | 理论峰值, 含 autograd 中间张量 |

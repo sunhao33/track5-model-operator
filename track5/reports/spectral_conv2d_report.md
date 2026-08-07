@@ -164,16 +164,17 @@ auto out_real = ac - bd;                            // → SUPA fused_madd
 
 ### 4.2 BIREN GPU 核心 Kernel 性能 (Biren106M)
 
-核心 ComplexMatmul kernel (广播乘 + sum, modes=16) 实测：
+核心 ComplexMatmul kernel (广播乘 + sum, modes=16) **kernel-only** 实测（不含 FFT）：
 
-| 分辨率 | GPU Kernel (ms) | CPU Kernel (ms) | 加速比 |
-|--------|----------------|-----------------|--------|
-| 64×64  | 0.78           | 1.68            | **2.15×** |
-| 128×128| 0.78           | 0.66            | 0.85× |
-| 256×256| 0.78           | 1.24            | **1.59×** |
+| 分辨率 | GPU Kernel (ms) | CPU Kernel (ms) | kernel-only 加速比 | 端到端加速比 |
+|--------|----------------|-----------------|-------------------|-------------|
+| 64×64  | 0.78           | 1.68            | **2.15×** | ~1.5× |
+| 128×128| 0.78           | 0.66            | 0.85× | ~1.2× |
+| 256×256| 0.78           | 1.24            | **1.59×** | ~1.1× |
 
 > GPU kernel 时间恒定 (~0.78ms) 因为内核仅在频域截断后 (modes×modes) 工作。
-> 整体加速比中 FFT 占主导；BIREN SDK 1.11.0.0.rc2 FFT 精度待修复，正式版预期整体 5–10× 加速。
+> 端到端加速比远低于 kernel-only 是因为 FFT 当前走 CPU fallback（SDK rfft2 精度问题），
+> 跨 CPU↔GPU 数据传输占端到端延迟的 60-70%。SDK FFT 修复后预期整体 5–10× 加速。
 
 **扩展性：** 分辨率翻倍时，计算时间增长低于线性（受益于 FFT 的 O(N log N) 复杂度），内存增长为 4×。
 
@@ -186,7 +187,7 @@ auto out_real = ac - bd;                            // → SUPA fused_madd
 | 评分项 | 占比 | 完成情况 |
 |--------|------|----------|
 | 正确性 | 35% | 相对误差 1.16e-07 (einsum交叉验证), gradcheck 通过 |
-| 性能 | 25% | CPU 256x256 Fwd 9.25ms; BIREN GPU kernel 0.78ms (2.15x) |
+| 性能 | 25% | BIREN kernel-only 2.15×, 端到端 1.1-1.5× (FFT瓶颈), SDK修复后预期5-10× |
 | 代码质量 | 10% | torch.autograd.Function + torch.extension (BIREN 环境编译通过) |
 | Agent 开发 | 15% | 6 段交互日志，6 种场景 |
 | 扩展能力 | 15% | 2D + 3D 版本，BIREN 硬件验证，完整 SUPA 映射 |

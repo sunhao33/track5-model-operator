@@ -174,35 +174,44 @@ def benchmark(sizes=None):
 
     print("=" * 60)
     print("Test 6: Performance benchmark")
-    print(f"{'Size':<14} {'Forward (ms)':<15} {'Backward (ms)':<15} {'Mem (MB)':<12}")
-    print("-" * 56)
+    print(f"{'Config':<18} {'Size':<10} {'Forward (ms)':<15} {'Backward (ms)':<15} {'Mem (MB)':<12}")
+    print("-" * 70)
 
-    conv = SpectralConv2d(16, 16, modes1=16, modes2=16)
-    for H, W in sizes:
-        x = torch.randn(4, 16, H, W)
+    configs = [
+        ('default (16→16)', 16, 16, 16),
+        ('official (32→64)', 32, 64, 16),
+    ]
 
-        # Warmup
-        for _ in range(5):
-            y = conv(x)
-            y.sum().backward()
+    for label, cin, cout, modes in configs:
+        conv = SpectralConv2d(cin, cout, modes1=modes, modes2=modes)
+        for H, W in sizes:
+            try:
+                x = torch.randn(4, cin, H, W)
 
-        # Forward timing
-        t0 = time.perf_counter()
-        for _ in range(20):
-            y = conv(x)
-        t_fwd = (time.perf_counter() - t0) / 20 * 1000
+                # Warmup
+                for _ in range(5):
+                    y = conv(x)
+                    y.sum().backward()
 
-        # Backward timing
-        t0 = time.perf_counter()
-        for _ in range(20):
-            y = conv(x)
-            y.sum().backward()
-        t_bwd = (time.perf_counter() - t0) / 20 * 1000 - t_fwd
+                # Forward timing
+                t0 = time.perf_counter()
+                for _ in range(20):
+                    y = conv(x)
+                t_fwd = (time.perf_counter() - t0) / 20 * 1000
 
-        # Memory estimate
-        mem = x.element_size() * x.numel() * 3 / 1024 / 1024
+                # Backward timing
+                t0 = time.perf_counter()
+                for _ in range(20):
+                    y = conv(x)
+                    y.sum().backward()
+                t_bwd = (time.perf_counter() - t0) / 20 * 1000 - t_fwd
 
-        print(f"{f'{H}x{W}':<14} {t_fwd:<15.3f} {t_bwd:<15.3f} {mem:<12.1f}")
+                # Memory estimate
+                mem = x.element_size() * x.numel() * 3 / 1024 / 1024
+
+                print(f"{label:<18} {f'{H}x{W}':<10} {t_fwd:<15.3f} {t_bwd:<15.3f} {mem:<12.1f}")
+            except Exception as e:
+                print(f"{label:<18} {f'{H}x{W}':<10} SKIP: {e}")
 
 
 if __name__ == '__main__':

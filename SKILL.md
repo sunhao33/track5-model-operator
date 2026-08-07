@@ -55,7 +55,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | 梯度反向传播 | — | gradcheck 通过 (atol=1e-4) | 通过 |
 | PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
 | C++ extension 编译 | — | Biren106M 环境通过 | 通过 |
-| BIREN GPU kernel | — | 2.15x 加速 (64x64) | 通过 |
+| BIREN GPU kernel | — | kernel-only 2.15×, 端到端 1.27–1.48× (含FFT) | 通过 |
 | Agent 交互日志 | ≥ 5段, ≥ 3场景 | 6段, 6场景 | 通过 |
 | BIREN 显存 (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | 通过 |
 | BIREN 显存 (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | 通过 |
