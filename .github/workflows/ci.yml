@@ -1,0 +1,66 @@
+name: SpectralConv2d CI
+on:
+  push:
+    paths: ['track5/spectral_conv2d/**', 'track5/biren/**', 'track5/pinn/**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-spectral:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.10']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          pip install torch numpy matplotlib
+      - name: Run SpectralConv2d tests
+        run: |
+          cd track5/spectral_conv2d
+          python test_spectral.py
+
+  test-pinn:
+    runs-on: ubuntu-latest
+    needs: test-spectral
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install dependencies
+        run: |
+          pip install torch numpy matplotlib scipy
+      - name: PINN quick inference check
+        run: |
+          cd track5/pinn
+          python -c "
+          import torch
+          from model import PINN
+          model = PINN(5, 128, 'sin')
+          x = torch.linspace(0,1,10); y = torch.linspace(0,1,10)
+          X, Y = torch.meshgrid(x, y, indexing='ij')
+          T = model(X.reshape(-1,1), Y.reshape(-1,1))
+          assert T.shape == (100, 1), f'Shape mismatch: {T.shape}'
+          print(f'PINN inference OK: {T.shape}')
+          "
+
+  compat-check:
+    runs-on: ubuntu-latest
+    needs: test-spectral
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install dependencies
+        run: |
+          pip install torch numpy
+      - name: BIREN compat (CPU fallback)
+        run: |
+          cd track5/biren
+          python compat.py

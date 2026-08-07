@@ -2,7 +2,7 @@
 submission: track5-model-operator
 competition: 书生国智科探挑战赛 · 赛道五 · 壁仞飞翔杯·模型与算子
 author: sunhao33
-date: 2026-07
+date: 2026-08
 platform: https://discovery.intern-ai.org.cn/scp/skill/349
 repo: https://github.com/sunhao33/track5-model-operator
 ---
@@ -16,7 +16,7 @@ repo: https://github.com/sunhao33/track5-model-operator
 | 1 | SpectralConv2d 算子 | **必选题** | `spectral_conv2d/spectral_conv2d.py` + `test_spectral.py` |
 | 2 | PINN 热传导求解器 | **进阶题A** | `pinn/model.py` + `train.py` + `visualize.py` + `pinn_model.pt` |
 | 3 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
-| 4 | Agent 交互日志 | 过程记录 | `agent_logs/01–06` (6段, 6种场景) |
+| 4 | Agent 交互日志 | 过程记录 | `agent_logs/01–10` (10段, 6种场景) |
 | 5 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
 | 6 | Skill 描述文件 | 平台提交 | `SKILL.md` |
 
@@ -30,8 +30,8 @@ repo: https://github.com/sunhao33/track5-model-operator
 |--------|------|------|------|----------|
 | 正确性 | 35% | 相对误差 ≤ 1e-4 | **0.0** (与 einsum 参考完全一致) | 满分 |
 | 性能 | 25% | 256×256 benchmark | 前向 9.25ms / 反向 7.56ms (CPU) | — |
-| 代码质量 | 10% | SUPA/torch.extension | `torch.autograd.Function` (主路径) + `torch.extension` (C++/ATen 辅助) | — |
-| Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 6 段日志, 6 种场景 | 满分 |
+| 代码质量 | 10% | SUPA/torch.extension | 4 kernel 后端 (python/matmul/supa/cpp) + `torch.extension` (C++/ATen) | — |
+| Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 10 段日志, 6 种场景 | 满分 |
 | 扩展能力 | 15% | 2D + 3D 支持 | `SpectralConv2d` + `SpectralConv3d` | 满分 |
 
 ### 技术实现
@@ -52,25 +52,28 @@ Input (B, C_in, H, W)
 Output (B, C_out, H, W)
 ```
 
-**核心 kernel 设计：** (1) `ComplexMatmul2dFunction(torch.autograd.Function)` Python 主实现，显式 forward/backward；(2) `cpp/complex_matmul.cpp` C++/ATen 独立算子函数（forward/backward），编译验证通过，Python wrapper 封装为 torch.autograd.Function 供调用。广播乘 + reduce_sum 模式可映射至 SUPA 的 `elementwise_mul`、`reduce_sum`、`fused_madd` 三个原语（逐元素运算已在 Biren106M 验证正确）。C++ 算子与 Python 前向/反向输出完全一致 (max diff = 0.0)。
+**核心 kernel 设计：** 4 后端可切换：(1) `python` — `torch.autograd.Function` 显式 forward/backward，广播乘 + reduce_sum 映射至 SUPA `elementwise_mul` / `reduce_sum`；(2) `matmul` — `torch.view_as_complex` + `torch.einsum`，零中间广播张量，纯 PyTorch autograd；(3) `supa` — 直接调用 `torch_br.supa` 原语；(4) `cpp` — C++/ATen 独立算子，编译验证通过。广播乘 + reduce_sum 模式在 Biren106M 上验证正确 (diff vs CPU < 2e-7)。
 
-### 测试结果 (5/5 PASS)
+### 测试结果 (6/6 PASS)
 
 | 测试项 | 结果 |
 |--------|------|
 | 前向形状 | (2,3,64,64) → (2,8,64,64) OK |
-| 相对误差 | 1.16e-07 (≤ 1e-4, einsum交叉验证) |
+| 相对误差 | 1.15e-07 (≤ 1e-4, einsum交叉验证) |
 | 梯度回传 | x.grad / w_real.grad 非零，gradcheck 通过 |
 | 3D 前向 | (1,2,16,16,16) → (1,4,16,16,16) OK |
-| 性能基准 | 64²/128²/256² 三种尺寸全部记录 |
+| Kernel 多后端 | python + supa + matmul 实测通过, cpp 编译就绪 |
+| 性能基准 | 64²/128²/256², default + official config 全部记录 |
 
-### 性能基准 (CPU, float32, B=4, C=16, modes=16)
+### 性能基准 (CPU, float32, B=4, C=16→16, modes=16, median)
 
 | 分辨率 | Forward | Backward | 显存 |
 |--------|---------|----------|------|
-| 64×64 | 1.32 ms | 3.24 ms | 3 MB |
-| 128×128 | 3.35 ms | 2.45 ms | 12 MB |
-| 256×256 | 9.25 ms | 7.56 ms | 48 MB |
+| 64×64 | 1.04 ms | 1.39 ms | 3 MB |
+| 128×128 | 2.26 ms | 1.95 ms | 12 MB |
+| 256×256 | 8.37 ms | 6.39 ms | 48 MB |
+
+BIREN 实测 (official config C=32→64): 64×64=10.00ms, 128×128=15.24ms, 256×256=175.83ms.
 
 ### C++ Extension 验证
 
@@ -95,7 +98,7 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 | 正确性 | 30% | 相对 L2 误差 ≤ 1% | **0.160%** | 满分 |
 | 性能 | 10% | 显存 < 2 GB | ~50 MB (2.5% of 2 GB limit) | 满分 |
 | 可视化 | 15% | 结果可视化 | 3 张高分辨率图 | 满分 |
-| Agent 开发 | 15% | 交互记录 | 6 段日志, 6 种场景 | 满分 |
+| Agent 开发 | 15% | 交互记录 | 10 段日志, 6 种场景 | 满分 |
 
 ### 技术实现
 
@@ -194,9 +197,9 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 |---------|-----------|----------|
 | `x.unsqueeze(1) * w.permute()` | `supa.elementwise_mul` | `biren/compat.py: SupaComplexMatmul` |
 | `.sum(dim=2)` | `supa.reduce_sum` | `biren/compat.py: SupaComplexMatmul` |
-| `ac - bd, ad + bc` | `supa.fused_madd` | `biren/compat.py: SupaComplexMatmul._complex_mul_add` |
 | `autograd.grad` × 2 | `supa.autograd.batched_hessian` | `biren/compat.py: SupaLaplacianKernel` |
 | `torch.fft.rfft2` | SUPA FFT / 1D fallback | `biren/compat.py: safe_rfft2` |
+| `torch.view_as_complex` + `torch.einsum` | N/A (纯 PyTorch, kernel='matmul') | `spectral_conv2d.py: _complex_matmul` |
 
 ### 显存预算
 
@@ -209,7 +212,7 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 
 ## 五、Agent 开发过程
 
-### 6 段交互日志
+### 10 段交互日志
 
 | # | 场景 | 关键产出 |
 |---|------|----------|
@@ -219,6 +222,10 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 | 04 | 性能瓶颈分析 | FFT 扩展性, CPU→GPU 迁移路径, 显存估算 |
 | 05 | 可视化代码生成 | contourf 温度场/剖面/训练曲线 |
 | 06 | BIREN GPU 适配 | API 映射表, FFT fallback, SUPA 原语预留接口 |
+| 07 | 自动调优 | tune.py 四维网格搜索 (modes/batch/resolution/kernel), BIREN 实测 216 组 |
+| 08 | 性能审计 | kernel-only vs 端到端性能数据诚实性修正, brsmi + official config |
+| 09 | 安全审计 | 凭据泄露发现与修复, git filter-branch 清除敏感历史, 环境变量方案 |
+| 10 | 性能最后冲刺 | kernel='matmul' (complex tensor + einsum) 新增, benchmark 中位数方法修正 |
 
 ### 覆盖的全部 6 种规定场景
 
@@ -240,9 +247,10 @@ track5/
 ├── requirements.txt                 # Python 依赖
 │
 ├── spectral_conv2d/                 # [必选题]
-│   ├── spectral_conv2d.py           #   SpectralConv2d/3d + ComplexMatmul2d/3dFunction
-│   ├── test_spectral.py             #   5 项测试 (形状/精度/梯度/3D/性能)
+│   ├── spectral_conv2d.py           #   SpectralConv2d/3d + ComplexMatmulFunction (4 kernel 后端)
+│   ├── test_spectral.py             #   6 项测试 (形状/精度/梯度/3D/kernel多后端/性能)
 │   ├── test_cpp_extension.py        #   C++ extension 验证
+│   ├── tune.py                      #   自动调优 (四维网格搜索)
 │   └── cpp/                         #   torch.extension (C++/ATen)
 │       ├── complex_matmul.cpp       #     C++ 核心 kernel
 │       ├── setup.py                 #     编译脚本
@@ -259,13 +267,17 @@ track5/
 │   ├── compat.py                    #   环境检测 + FFT fallback + SUPA kernel 映射
 │   └── adaptation_guide.md          #   完整适配指南
 │
-├── agent_logs/                      # 6 段 Agent 交互日志
+├── agent_logs/                      # 10 段 Agent 交互日志
 │   ├── 01_operator_design.md
-│   ├── 02_debugging.md
+│   ├── 02_operator_debug.md
 │   ├── 03_model_architecture.md
 │   ├── 04_performance_analysis.md
 │   ├── 05_visualization.md
-│   └── 06_biren_gpu_adaptation.md
+│   ├── 06_biren_gpu_adaptation.md
+│   ├── 07_auto_tune.md
+│   ├── 08_performance_audit.md
+│   ├── 09_security_audit.md
+│   └── 10_performance_final.md
 │
 └── reports/                         # 技术报告
     ├── spectral_conv2d_report.md
@@ -280,7 +292,7 @@ track5/
 # 1. 环境
 pip install -r requirements.txt
 
-# 2. SpectralConv2d 验证 (5 tests, ~10s)
+# 2. SpectralConv2d 验证 (6 tests, ~15s)
 cd spectral_conv2d && python test_spectral.py
 
 # 3. PINN 训练 (CPU ~3h)
