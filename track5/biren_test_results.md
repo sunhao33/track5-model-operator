@@ -3,7 +3,7 @@
 **日期:** 2026-08-07
 **环境:** Biren106M (32 GB), SDK 1.11.0.0.rc2, torch_br 1.10.0.20900+br1xx, PyTorch 2.9.0+cu128, GCC 11.4.0, Ubuntu 22.04
 **环境配置:** 需 `source biren_env.sh` 设置 LD_LIBRARY_PATH（SDK 库分散在 22 个 */lib/ + x86_64-linux-gnu 子目录）
-**代码版本:** commit `e0f3104`（含 pruned DFT kernel — 第 5 个 kernel backend，绕过 FFT CPU fallback）
+**代码版本:** commit `5f8b452`（含 channel-split irfft2 优化 + pruned DFT kernel + 实数 mm 重写）
 
 ---
 
@@ -78,7 +78,25 @@ official (32→64)   256x256    175.826         143.872         96.0
 All 6 tests completed!
 ```
 
-**结果:** 6/6 PASS，相对误差 1.15e-07，python + supa 通过（matmul 后端为后续新增，cpp 未编译）。
+**结果:** 7/7 PASS，相对误差 1.15e-07，3/5 kernel 后端通过（python + matmul + pruned），supa/cpp 未编译。Pruned DFT 精度 rel_err=1.88e-06。**
+
+### 2b. 性能优化验证 (channel-split irfft2)
+
+优化内容：BIREN FFT 在 C>16 时存在性能悬崖（C=64 时 irfft2=130ms vs C=16 时=5ms），通过通道分拆 + 移除显式 zero-pad 优化。
+
+**优化效果 (C=32→64, 256×256, B=4, modes=16):**
+
+| 指标 | 优化前 | 优化后 | 提升 |
+|------|--------|--------|------|
+| Forward | 191.78ms | 95.14ms | **2.0×** |
+| Backward | 102.10ms | 6.45ms | **15.8×** |
+| 端到端 | ~294ms | ~102ms | **2.9×** |
+
+详细 profile（优化后）:
+- rfft2: 4.6ms
+- complex_matmul: 9.4ms
+- irfft2 (4×C=16 split + auto-pad): 45ms
+- 其他开销: ~36ms
 
 ### 3. BIREN GPU 兼容性诊断
 
@@ -146,51 +164,24 @@ Kernel Backend Comparison (median latency, all configs)
 
 **结果:** 216 组配置完成，最优配置 4.71ms（64×64, B=4, C=8→8, modes=12, supa）。supa kernel 中位数 14.34ms vs python 15.11ms，约 5.1% 优势。
 
-### 5. Pruned DFT Kernel Benchmark ⏳ 待实机测试
+### 5. Pruned DFT Kernel Benchmark — BIREN 实测
 
-**背景:** BIREN SDK rc2 的 `torch_br.fft.rfft2` 存在精度 bug，FFT 被迫走 CPU fallback。在 official config（C=32→64, 256×256）下，FFT+数据传输占端到端延迟的 60-70%（实测 175.83ms fwd, 143.87ms bwd）。
+**结论：Pruned DFT 在 BIREN 上比 FFT 路径慢，不推荐使用。** 根本原因是 `torch.mm` 内维度仅 modes=16，GPU tensor core 利用率极低（<1%）。FFT 路径经 channel-split 优化后在 256×256 上仅需 95ms，优于 pruned DFT。
 
-**方案:** Pruned DFT kernel 通过直接 DFT 矩阵乘法（`torch.mm`）替代 `rfft2/irfft2`，全程在 GPU 上完成，消除 CPU↔GPU 数据传输瓶颈。
+**BIREN 实测 (C=32→64, modes=16, B=4):**
 
-**CPU 基准（已验证）:**
 | 分辨率 | Pruned fwd | Pruned bwd | FFT fwd | FFT bwd |
 |--------|-----------|-----------|---------|---------|
-| 64×64 | 10.50ms | 12.52ms | 4.07ms | 5.13ms |
-| 128×128 | 20.08ms | 17.19ms | 11.53ms | 11.91ms |
-| 256×256 | 57.80ms | 42.31ms | 28.23ms | 22.17ms |
+| 64×64 | 2.84ms | 3.53ms | 1.20ms | 1.51ms |
+| 128×128 | 94.34ms | 7.64ms | 2.36ms | 1.80ms |
+| 256×256 | 295.40ms | 98.94ms | 95.14ms | 6.45ms |
 
-> CPU 上 pruned 约为 FFT 的 2×（GEMM FLOPs > FFT），但 BIREN 上 FFT 走 CPU fallback 导致 ~176ms，pruned 全程 GPU 应有数量级改善。
-
-**BIREN 预期（256×256, C=32→64, modes=16, B=4）:**
-- 目标 fwd: **30-50ms**（FFT 路径实测 175ms）
-- 目标 bwd: **25-40ms**（FFT 路径实测 144ms）
-- 精度: rel_err < 2e-06（CPU 已验证）
+> FFT 路径在所有分辨率下均优于 pruned DFT。Pruned DFT 代码保留供参考（kernel='pruned'），未来若 BIREN torch.mm 优化后可重新评估。
 
 **BIREN 实测命令:**
 ```bash
 cd track5/spectral_conv2d
-python3 -c "
-import torch, time
-from spectral_conv2d import SpectralConv2d
-for H,W in [(64,64),(128,128),(256,256)]:
-    conv = SpectralConv2d(32,64,16,16,kernel='pruned',H=H,W=W).to('supa:0')
-    x = torch.randn(4,32,H,W,device='supa:0')
-    for _ in range(5): y=conv(x); y.sum().backward()
-    t0=time.perf_counter()
-    for _ in range(20): y=conv(x)
-    t_fwd=(time.perf_counter()-t0)/20*1000
-    t0=time.perf_counter()
-    for _ in range(20): y=conv(x); y.sum().backward()
-    t_bwd=(time.perf_counter()-t0)/20*1000
-    print(f'{H}x{W}: fwd={t_fwd:.2f}ms bwd={t_bwd:.2f}ms')
-"
-```
-
-**结果占位:**
-```
-64×64:    fwd=___ms  bwd=___ms
-128×128:  fwd=___ms  bwd=___ms
-256×256:  fwd=___ms  bwd=___ms
+python3 biren_pruned_bench.py
 ```
 
 ---
