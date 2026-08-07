@@ -112,6 +112,7 @@ class SpectralConv2d(nn.Module):
         out_channels:  output channel count
         modes1, modes2: number of low-frequency modes to retain
         kernel: 'python' (autograd.Function, default),
+                'matmul' (complex tensors + einsum, no intermediates),
                 'supa'  (SUPA-native ops via torch_br),
                 'cpp'   (C++/ATen extension, if compiled)
     """
@@ -142,6 +143,11 @@ class SpectralConv2d(nn.Module):
 
     def _complex_matmul(self, xr, xi, wr, wi):
         """Dispatch to selected kernel backend."""
+        if self.kernel == 'matmul':
+            xc = torch.view_as_complex(torch.stack([xr, xi], dim=-1))
+            wc = torch.view_as_complex(torch.stack([wr, wi], dim=-1))
+            out = torch.einsum('bimn,iomn->bomn', xc, wc)
+            return out.real, out.imag
         if self.kernel == 'supa' and SupaComplexMatmul is not None:
             return SupaComplexMatmul.forward_2d(xr, xi, wr, wi)
         elif self.kernel == 'cpp' and self._has_cpp:
@@ -213,6 +219,11 @@ class SpectralConv3d(nn.Module):
 
     def _complex_matmul(self, xr, xi, wr, wi):
         """Dispatch to selected kernel backend."""
+        if self.kernel == 'matmul':
+            xc = torch.view_as_complex(torch.stack([xr, xi], dim=-1))
+            wc = torch.view_as_complex(torch.stack([wr, wi], dim=-1))
+            out = torch.einsum('bimno,iomno->bomno', xc, wc)
+            return out.real, out.imag
         if self.kernel == 'supa' and SupaComplexMatmul is not None:
             return SupaComplexMatmul.forward_3d(xr, xi, wr, wi)
         elif self.kernel == 'cpp' and self._has_cpp:

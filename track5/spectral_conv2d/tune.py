@@ -28,7 +28,7 @@ DEVICE = _detect_device()
 
 
 def _detect_kernels():
-    kernels = ['python']
+    kernels = ['python', 'matmul']  # matmul always available (pure PyTorch)
     try:
         import torch_br.supa as supa
         if supa.is_available():
@@ -44,7 +44,7 @@ def _detect_kernels():
 
 
 def measure(model, x, warmup=5, repeats=20):
-    """Measure forward + backward latency (ms)."""
+    """Measure forward + backward latency (ms), returns median."""
     for _ in range(warmup):
         y = model(x)
         y.sum().backward()
@@ -52,33 +52,36 @@ def measure(model, x, warmup=5, repeats=20):
     if DEVICE.type in ('cuda', 'supa'):
         if DEVICE.type == 'cuda':
             torch.cuda.synchronize()
-        # SUPA: synchronize via torch_br if available
         try:
             import torch_br.supa as supa
             supa.synchronize()
         except Exception:
             pass
 
-    t0 = time.perf_counter()
+    timings = []
     for _ in range(repeats):
+        t0 = time.perf_counter()
         y = model(x)
         y.sum().backward()
-    if DEVICE.type in ('cuda', 'supa'):
-        if DEVICE.type == 'cuda':
-            torch.cuda.synchronize()
-        try:
-            import torch_br.supa as supa
-            supa.synchronize()
-        except Exception:
-            pass
-    elapsed = (time.perf_counter() - t0) / repeats * 1000
+        if DEVICE.type in ('cuda', 'supa'):
+            if DEVICE.type == 'cuda':
+                torch.cuda.synchronize()
+            try:
+                import torch_br.supa as supa
+                supa.synchronize()
+            except Exception:
+                pass
+        timings.append((time.perf_counter() - t0) * 1000)
+
+    timings.sort()
+    median_ms = timings[len(timings) // 2]
 
     mem_mb = 0
     if DEVICE.type == 'cuda':
         mem_mb = torch.cuda.max_memory_allocated() / (1024 * 1024)
         torch.cuda.reset_peak_memory_stats()
 
-    return elapsed, mem_mb
+    return median_ms, mem_mb
 
 
 def main():

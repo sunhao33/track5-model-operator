@@ -129,6 +129,7 @@ def test_kernel_backends():
 
     backends = {
         'python': True,
+        'matmul': True,  # always available (pure PyTorch)
         'supa': False,
         'cpp': False,
     }
@@ -193,18 +194,24 @@ def benchmark(sizes=None):
                     y = conv(x)
                     y.sum().backward()
 
-                # Forward timing
-                t0 = time.perf_counter()
+                # Forward timing (median of 20)
+                fwd_times = []
                 for _ in range(20):
+                    t0 = time.perf_counter()
                     y = conv(x)
-                t_fwd = (time.perf_counter() - t0) / 20 * 1000
+                    fwd_times.append((time.perf_counter() - t0) * 1000)
+                fwd_times.sort()
+                t_fwd = fwd_times[len(fwd_times) // 2]
 
-                # Backward timing
-                t0 = time.perf_counter()
+                # Backward timing (median of 20)
+                bwd_times = []
                 for _ in range(20):
                     y = conv(x)
+                    t0 = time.perf_counter()
                     y.sum().backward()
-                t_bwd = (time.perf_counter() - t0) / 20 * 1000 - t_fwd
+                    bwd_times.append((time.perf_counter() - t0) * 1000)
+                bwd_times.sort()
+                t_bwd = bwd_times[len(bwd_times) // 2]
 
                 # Memory estimate
                 mem = x.element_size() * x.numel() * 3 / 1024 / 1024
