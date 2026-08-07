@@ -183,10 +183,10 @@ print("=== 6. Backward pass ===")
 conv = SpectralConv2d(C_in, C_out, modes, modes, kernel='python')
 for _ in range(5):
     y = conv(x)
-    y.sum().backward()
+    y.backward(torch.ones_like(y))
 t0 = time.perf_counter()
 for _ in range(n_iter):
     y = conv(x)
-    y.sum().backward()
+    y.backward(torch.ones_like(y))
 t_bwd = (time.perf_counter() - t0) / n_iter * 1000
 print(f"  Full forward+backward: {t_bwd:.1f}ms")

@@ -18,7 +18,7 @@ for H, W in sizes:
     # Warmup
     for _ in range(5):
         y = conv(x)
-        y.sum().backward()
+        y.backward(torch.ones_like(y))
 
     # Forward timing (median of 20)
     fwd_times = []
@@ -34,7 +34,7 @@ for H, W in sizes:
     for _ in range(20):
         y = conv(x)
         t0 = time.perf_counter()
-        y.sum().backward()
+        y.backward(torch.ones_like(y))
         bwd_times.append((time.perf_counter() - t0) * 1000)
     bwd_times.sort()
     t_bwd = bwd_times[len(bwd_times) // 2]

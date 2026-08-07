@@ -2,11 +2,10 @@
 *.jpg
 *.zip
 *.pt
-*.txt
-!requirements.txt
 !track5/pinn/*.png
 __pycache__/
 *.pyc
+.pytest_cache/
 *.log
 !track5/pinn/training.log
 .DS_Store

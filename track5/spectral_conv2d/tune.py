@@ -48,7 +48,7 @@ def measure(model, x, warmup=5, repeats=20):
     """Measure forward + backward latency (ms), returns median."""
     for _ in range(warmup):
         y = model(x)
-        y.sum().backward()
+        y.backward(torch.ones_like(y))
 
     if DEVICE.type in ('cuda', 'supa'):
         if DEVICE.type == 'cuda':
@@ -63,7 +63,7 @@ def measure(model, x, warmup=5, repeats=20):
     for _ in range(repeats):
         t0 = time.perf_counter()
         y = model(x)
-        y.sum().backward()
+        y.backward(torch.ones_like(y))
         if DEVICE.type in ('cuda', 'supa'):
             if DEVICE.type == 'cuda':
                 torch.cuda.synchronize()

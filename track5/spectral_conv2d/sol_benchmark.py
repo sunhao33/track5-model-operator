@@ -282,7 +282,7 @@ def run_spectral_benchmarks():
 
             def kernel_bwd(x):
                 y = model(x)
-                y.sum().backward()
+                y.backward(torch.ones_like(y))
 
             result_bwd = benchmark_kernel(kernel_bwd, setup_bwd, device=device)
             bwd_ms = result_bwd['latency_ms']
