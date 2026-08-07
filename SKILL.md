@@ -141,7 +141,7 @@ cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
-预期输出：8 项测试全部 PASS（含 kernel='python'|'matmul'|'pruned'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
+预期输出：7 项测试全部 PASS（含 kernel='python'|'matmul'|'pruned'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
 
 ### 3. PINN 训练 + 可视化
 
