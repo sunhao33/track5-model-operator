@@ -6,7 +6,7 @@ description: >
   复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum，
   相对误差 1.16e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
   LaplacianKernel + Adam/L-BFGS 两阶段训练，相对 L2 误差 0.160%。含 BIREN 适配层
-  （环境检测、FFT fallback、显存预算）与 6 段 Agent 开发日志。
+  （环境检测、FFT fallback、显存预算）与 8 段 Agent 开发日志。
 version: 1.0.0
 author: sunhao33
 tags: [算子开发, PINN, FNO, PDE, BIREN GPU, torch.autograd.Function, torch.extension, SUPA, C++]
@@ -44,7 +44,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 ## 功能描述
 
-本 Skill 为赛道五完整交付物：必选题 SpectralConv2d/3d 频域卷积算子（Python torch.autograd.Function + C++/ATen 辅助算子，Biren106M 编译验证）与进阶题A PINN 热传导求解器（SIREN MLP + Adam/L-BFGS 两阶段训练），含 BIREN GPU 适配层（Biren106M 实机验证通过）及 6 段 Agent 开发日志。
+本 Skill 为赛道五完整交付物：必选题 SpectralConv2d/3d 频域卷积算子（Python torch.autograd.Function + C++/ATen 辅助算子，Biren106M 编译验证）与进阶题A PINN 热传导求解器（SIREN MLP + Adam/L-BFGS 两阶段训练），含 BIREN GPU 适配层（Biren106M 实机验证通过）及 8 段 Agent 开发日志。
 
 ### 核心指标
 
@@ -56,7 +56,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
 | C++ extension 编译 | — | Biren106M 环境通过 | 通过 |
 | BIREN GPU kernel | — | kernel-only 2.15×, 端到端 1.27–1.48× (含FFT) | 通过 |
-| Agent 交互日志 | ≥ 5段, ≥ 3场景 | 6段, 6场景 | 通过 |
+| Agent 交互日志 | ≥ 5段, ≥ 3场景 | 8段, 6场景 | 通过 |
 | BIREN 显存 (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | 通过 |
 | BIREN 显存 (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | 通过 |
 
@@ -70,6 +70,8 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | 性能瓶颈分析 | FFT 扩展性分析、CPU→GPU 迁移路径 | Log 04 |
 | 数据预处理与可视化 | 边界采样策略、contourf 可视化方案 | Log 05 |
 | BIREN GPU 适配 | PyTorch → torch_br API 映射与 SUPA 算子对照 | Log 06 |
+| 自动调优 | tune.py 四维网格搜索 + kernel 后端选择 | Log 07 |
+| 性能审计 | kernel-only vs 端到端性能数据诚实性修正 | Log 08 |
 
 ## SUPA 算子映射
 
@@ -160,7 +162,7 @@ print(f'Inference OK: {T.shape}')
 4. **多 kernel 注入：** SpectralConv2d/3d 支持 `kernel='python'|'supa'|'cpp'` 三后端切换
 5. **自动调优：** `tune.py` 对 modes/batch/resolution/kernel 四维网格搜索，支持 BIREN/CUDA/CPU，输出最优配置 + kernel 后端对比
 6. **反向传播优化：** `ctx.needs_input_grad` 跳过冻结权重的无用 dw 计算 (~40% 反向节省)
-7. **Agent 协作：** 6 段有效交互日志覆盖全部 6 种场景
+7. **Agent 协作：** 8 段有效交互日志覆盖全部 6 种场景
 
 ## 已知限制
 
@@ -195,6 +197,14 @@ track5/
 │   ├── compat.py             #   环境检测 + FFT fallback + SUPA API 真实调用
 │   └── adaptation_guide.md   #   完整适配指南
 ├── biren_test_results.md     # BIREN 实机测试结果
-├── agent_logs/               # 6 段 Agent 交互日志
+├── agent_logs/               # 8 段 Agent 交互日志
+│   ├── 01_operator_design.md
+│   ├── 02_operator_debug.md
+│   ├── 03_model_architecture.md
+│   ├── 04_performance_analysis.md
+│   ├── 05_visualization.md
+│   ├── 06_biren_gpu_adaptation.md
+│   ├── 07_auto_tune.md
+│   └── 08_performance_audit.md
 └── reports/                  # 技术报告
 ```

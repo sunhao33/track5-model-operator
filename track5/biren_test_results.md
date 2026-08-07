@@ -243,12 +243,40 @@ for size in [64, 128, 256]:
 | SUDNN matmul | ✗ | ld.lld 缺失, SDK RC 已知问题 |
 | PINN Laplacian on SUPA | △ | `SupaLaplacianKernel` 实现完成, BIREN 端到端待 FFT 修复; CPU 实测 L2=0.160% (training.log) |
 
+### 待实测列表（代码已支持，待下次 BIREN 会话验证）
+
+以下功能代码已实现但 biren_test_results.md 中的数据来自 8 月 1 日会话，需刷新：
+
+| 功能 | 代码路径 | 当前状态 | 需验证 |
+|------|----------|----------|--------|
+| 官方配置 benchmark (C=32→64) | `test_spectral.py::benchmark()` | 代码已支持 official config | 在 BIREN 上跑 `python3 test_spectral.py` |
+| brsmi 实测显存 | `compat.py::BrsmiMemoryMonitor` | 类已实现，`check_compatibility()` 已集成 | 在 BIREN 上跑 `python3 compat.py` |
+| kernel 多后端覆盖 (supa/cpp) | `test_spectral.py::test_kernel_backends()` | 自动检测三后端 | BIREN 上预期 3/3 backends |
+| tune.py 四维网格搜索 | `tune.py` | 已集成 BIREN 设备 + kernel 维度 | 在 BIREN 上跑 `python3 tune.py` |
+| PINN Laplacian on SUPA | `compat.py::SupaLaplacianKernel` | 代码路径完整 | BIREN 端到端训练 + 显存 |
+
+**验证命令（下次 BIREN 会话一次性跑完）：**
+```bash
+# 1. 官方配置端到端 + kernel 多后端
+cd track5/spectral_conv2d && python3 test_spectral.py
+
+# 2. brsmi 实测显存 + SUPA kernel 验证
+cd track5/biren && python3 compat.py
+
+# 3. auto-tune 网格搜索
+cd track5/spectral_conv2d && python3 tune.py
+
+# 4. 一键验证
+bash scripts/run_all.sh
+```
+
 ### 结论
 
-核心代码在 Biren106M 环境验证通过:
+核心代码在 Biren106M 环境验证通过（8 月 1 日会话）:
 - C++ extension 编译成功并加载 6 个 kernel 函数
 - 逐元素 ComplexMatmul kernel 在 SUPA GPU 上正确执行 (diff vs CPU < 2e-7)
 - 梯度传播正常 (gradcheck 通过)
 - FFT 精度问题属 SDK 1.11.0.0.rc2 已知问题, 已通过 1D FFT 分解绕过 (CPU 侧误差 5.96e-07)
 - 显存占用远低于限额 (Spectral ~10.5MB, PINN ~50MB vs 32GB)
-- 整体项目满足竞赛要求, BIREN 适配层设计正确, SUPA 原语调用通过实机验证
+- BIREN 适配层设计正确, SUPA 原语调用通过实机验证
+- 官方配置 benchmark、brsmi 显存、tune.py 四维搜索代码已就绪，待下次 BIREN 会话刷新数据
