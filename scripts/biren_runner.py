@@ -21,8 +21,26 @@ REMOTE_BASE = f'/home/{USER}'
 TRACK5_DIR = f'{REMOTE_BASE}/track5-model-operator/track5'
 
 COMMANDS = [
-    ('SpectralConv2d Correctness (6 tests)',
+    ('SpectralConv2d Correctness (7 tests, incl. pruned DFT)',
      f'cd {TRACK5_DIR}/spectral_conv2d && python3 test_spectral.py'),
+
+    ('Pruned DFT Benchmark (B=4, C=32→64, modes=16)',
+     f'cd {TRACK5_DIR}/spectral_conv2d && python3 -c "'
+     'import torch, time; '
+     'from spectral_conv2d import SpectralConv2d; '
+     'sizes = [(64,64),(128,128),(256,256)]; '
+     'for H,W in sizes:'
+     '  conv = SpectralConv2d(32, 64, 16, 16, kernel=\"pruned\", H=H, W=W).to(\"supa:0\");'
+     '  x = torch.randn(4, 32, H, W, device=\"supa:0\");'
+     '  for _ in range(5): y=conv(x); y.sum().backward();'
+     '  t0=time.perf_counter();'
+     '  for _ in range(20): y=conv(x);'
+     '  t_fwd=(time.perf_counter()-t0)/20*1000;'
+     '  t0=time.perf_counter();'
+     '  for _ in range(20): y=conv(x); y.sum().backward();'
+     '  t_bwd=(time.perf_counter()-t0)/20*1000;'
+     '  print(f\"{H}x{W}: fwd={t_fwd:.2f}ms bwd={t_bwd:.2f}ms\")'
+     '"'),
 
     ('BIREN Compatibility + brsmi Memory',
      f'cd {TRACK5_DIR}/biren && python3 compat.py'),
@@ -67,6 +85,15 @@ def run():
         return 1
 
     print(f"Code found: {code_check}\n")
+
+    # Auto-sync latest code from git
+    print("--- Syncing code (git pull) ---")
+    stdin, stdout, stderr = client.exec_command(
+        f'cd {REMOTE_BASE}/track5-model-operator && git pull 2>&1')
+    sync_out = stdout.read().decode()
+    print(sync_out)
+    if 'error:' in sync_out.lower() or 'fatal:' in sync_out.lower():
+        print(f"WARNING: git pull may have failed. Proceeding with existing code.\n")
 
     # Run tests
     results = {}

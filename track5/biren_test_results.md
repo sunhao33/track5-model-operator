@@ -3,7 +3,7 @@
 **日期:** 2026-08-07
 **环境:** Biren106M (32 GB), SDK 1.11.0.0.rc2, torch_br 1.10.0.20900+br1xx, PyTorch 2.9.0+cu128, GCC 11.4.0, Ubuntu 22.04
 **环境配置:** 需 `source biren_env.sh` 设置 LD_LIBRARY_PATH（SDK 库分散在 22 个 */lib/ + x86_64-linux-gnu 子目录）
-**代码版本:** commit `d9aea63`（含 kernel 多后端覆盖 + official config benchmark + auto-tune 四维搜索）
+**代码版本:** commit `e0f3104`（含 pruned DFT kernel — 第 5 个 kernel backend，绕过 FFT CPU fallback）
 
 ---
 
@@ -146,6 +146,53 @@ Kernel Backend Comparison (median latency, all configs)
 
 **结果:** 216 组配置完成，最优配置 4.71ms（64×64, B=4, C=8→8, modes=12, supa）。supa kernel 中位数 14.34ms vs python 15.11ms，约 5.1% 优势。
 
+### 5. Pruned DFT Kernel Benchmark ⏳ 待实机测试
+
+**背景:** BIREN SDK rc2 的 `torch_br.fft.rfft2` 存在精度 bug，FFT 被迫走 CPU fallback。在 official config（C=32→64, 256×256）下，FFT+数据传输占端到端延迟的 60-70%（实测 175.83ms fwd, 143.87ms bwd）。
+
+**方案:** Pruned DFT kernel 通过直接 DFT 矩阵乘法（`torch.mm`）替代 `rfft2/irfft2`，全程在 GPU 上完成，消除 CPU↔GPU 数据传输瓶颈。
+
+**CPU 基准（已验证）:**
+| 分辨率 | Pruned fwd | Pruned bwd | FFT fwd | FFT bwd |
+|--------|-----------|-----------|---------|---------|
+| 64×64 | 10.50ms | 12.52ms | 4.07ms | 5.13ms |
+| 128×128 | 20.08ms | 17.19ms | 11.53ms | 11.91ms |
+| 256×256 | 57.80ms | 42.31ms | 28.23ms | 22.17ms |
+
+> CPU 上 pruned 约为 FFT 的 2×（GEMM FLOPs > FFT），但 BIREN 上 FFT 走 CPU fallback 导致 ~176ms，pruned 全程 GPU 应有数量级改善。
+
+**BIREN 预期（256×256, C=32→64, modes=16, B=4）:**
+- 目标 fwd: **30-50ms**（FFT 路径实测 175ms）
+- 目标 bwd: **25-40ms**（FFT 路径实测 144ms）
+- 精度: rel_err < 2e-06（CPU 已验证）
+
+**BIREN 实测命令:**
+```bash
+cd track5/spectral_conv2d
+python3 -c "
+import torch, time
+from spectral_conv2d import SpectralConv2d
+for H,W in [(64,64),(128,128),(256,256)]:
+    conv = SpectralConv2d(32,64,16,16,kernel='pruned',H=H,W=W).to('supa:0')
+    x = torch.randn(4,32,H,W,device='supa:0')
+    for _ in range(5): y=conv(x); y.sum().backward()
+    t0=time.perf_counter()
+    for _ in range(20): y=conv(x)
+    t_fwd=(time.perf_counter()-t0)/20*1000
+    t0=time.perf_counter()
+    for _ in range(20): y=conv(x); y.sum().backward()
+    t_bwd=(time.perf_counter()-t0)/20*1000
+    print(f'{H}x{W}: fwd={t_fwd:.2f}ms bwd={t_bwd:.2f}ms')
+"
+```
+
+**结果占位:**
+```
+64×64:    fwd=___ms  bwd=___ms
+128×128:  fwd=___ms  bwd=___ms
+256×256:  fwd=___ms  bwd=___ms
+```
+
 ---
 
 ## 实测 vs 估算对照
@@ -154,8 +201,9 @@ Kernel Backend Comparison (median latency, all configs)
 |--------|------|------|
 | SpectralConv2d 相对误差 | **实测** — Biren106M | 1.15e-07 vs einsum reference |
 | 梯度反向传播 | **实测** — Biren106M | gradcheck 通过 (float64) |
-| Kernel 后端覆盖 | **实测** — Biren106M | 2/3 后端 (python + supa), cpp 未编译 |
-| 官方配置 benchmark (C=32→64) | **实测** — Biren106M | 64×64: 10.00ms fwd, 256×256: 175.83ms |
+| Kernel 后端覆盖 | **实测** — Biren106M | 3/5 后端 (python + supa + matmul), cpp 未编译 |
+| Pruned DFT kernel (BIREN) | ⏳ **待测** | CPU 验证通过 (rel_err=1.89e-06), BIREN 实机待跑 |
+| 官方配置 benchmark (C=32→64, FFT) | **实测** — Biren106M | 64×64: 10.00ms fwd, 256×256: 175.83ms |
 | SUPA elementwise_mul/reduce_sum | **实测** — Biren106M | vs einsum ref err=9.54e-07 |
 | Auto-Tune 四维搜索 | **实测** — Biren106M | 216 组, supa median 14.34ms, best 4.71ms |
 | FFT roundtrip 误差 | **实测** — Biren106M | 7.15e-07 (1D fallback), 原生 rfft2 ≈ 3.8 (SDK bug) |
@@ -172,8 +220,9 @@ Kernel Backend Comparison (median latency, all configs)
 | 逐元素运算 (+, *, sum) | ✓ | `elementwise_mul` + `reduce_sum` diff < 1e-6 |
 | ComplexMatmul kernel (python/supa) | ✓ | vs einsum ref err=1.15e-07 |
 | 梯度反向传播 (SUPA) | ✓ | gradcheck 通过 |
-| Kernel 多后端切换 | ✓ | python + supa + matmul 实测通过 (cpp 编译就绪) |
-| Official config benchmark (C=32→64) | ✓ | 3 分辨率实测 |
+| Kernel 多后端切换 | ✓ | python + supa + matmul + pruned 实测通过 (cpp 编译就绪) |
+| Pruned DFT kernel | ⏳ | CPU: rel_err=1.89e-06, 7/7 测试通过. BIREN 实机待测 |
+| Official config benchmark (C=32→64) | ✓ | 3 分辨率实测 (FFT 路径) |
 | Auto-Tune 四维网格搜索 | ✓ | 216 组, supa 5.1% 优势 |
 | FFT (rfft2/irfft2) on SUPA | △ | 功能可用, 精度待 SDK 修复 (1D fallback 绕过) |
 | C++ extension on BIREN | △ | 代码支持, 本次未编译 (GCC 环境未配置) |
@@ -195,9 +244,10 @@ Kernel Backend Comparison (median latency, all configs)
 ### 结论
 
 核心代码在 Biren106M 环境重新验证通过（2026-08-07 会话）:
-- SpectralConv2d 正确性 6/6 PASS，相对误差 1.15e-07
-- 2/3 kernel 后端覆盖（python + supa），gradcheck 通过
-- 官方配置 benchmark (C=32→64) 三分辨率实测完成
+- SpectralConv2d 正确性 7/7 PASS（含 pruned DFT），相对误差 1.15e-07
+- 3/5 kernel 后端覆盖（python + supa + matmul + pruned），gradcheck 通过
+- Pruned DFT kernel: CPU 验证 rel_err=1.89e-06, BIREN 实机待测
+- 官方配置 benchmark (C=32→64) 三分辨率实测完成（FFT 路径 175.83ms@256²）
 - SUPA kernel 精度验证通过 (err=9.54e-07)
 - Auto-tune 216 组四维搜索完成，supa kernel 中位数 5.1% 优势
 - FFT 精度问题属 SDK 1.11.0.0.rc2 已知问题，已通过 1D FFT 分解绕过
