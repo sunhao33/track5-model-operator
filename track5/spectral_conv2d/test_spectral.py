@@ -6,8 +6,9 @@ Tests:
   2. Relative error (vs independent einsum reference)
   3. Gradient backpropagation + gradcheck
   4. 3D SpectralConv3d forward
-  5. Kernel backend coverage (python/matmul/supa/cpp)
-  6. Performance benchmark (64x64, 128x128, 256x256)
+  5. Kernel backend coverage (python/matmul/supa/cpp/pruned)
+  6. Pruned DFT accuracy (forward+inverse vs rfft2/irfft2 reference)
+  7. Performance benchmark (64x64, 128x128, 256x256)
 """
 
 import torch
@@ -130,6 +131,7 @@ def test_kernel_backends():
     backends = {
         'python': True,
         'matmul': True,  # always available (pure PyTorch)
+        'pruned': True,  # always available (pure PyTorch, requires H,W)
         'supa': False,
         'cpp': False,
     }
@@ -154,7 +156,10 @@ def test_kernel_backends():
             print(f"  kernel='{kernel_name}': SKIP (not available)")
             continue
         try:
-            conv = SpectralConv2d(C_in, C_out, modes1, modes2, kernel=kernel_name)
+            kwargs = {}
+            if kernel_name == 'pruned':
+                kwargs = {'H': H, 'W': W}
+            conv = SpectralConv2d(C_in, C_out, modes1, modes2, kernel=kernel_name, **kwargs)
             x = torch.randn(B, C_in, H, W)
             y = conv(x)
             assert y.shape == (B, C_out, H, W), f"Shape mismatch: {y.shape}"
@@ -166,7 +171,51 @@ def test_kernel_backends():
             print(f"  kernel='{kernel_name}': FAIL - {e}")
             raise
 
-    print(f"  Coverage: {sum(1 for v in backends.values() if v)}/4 backends tested")
+    print(f"  Coverage: {sum(1 for v in backends.values() if v)}/{len(backends)} backends tested")
+
+
+def test_pruned_dft_accuracy():
+    """Verify pruned DFT matrices match rfft2/irfft2 reference."""
+    print("=" * 60)
+    print("Test 6: Pruned DFT accuracy (forward + inverse vs rfft2/irfft2)")
+
+    torch.manual_seed(42)
+    B, C, H, W = 1, 2, 64, 64
+    modes1, modes2 = 12, 12
+
+    from spectral_conv2d import _build_pruned_dft_matrices, _pruned_rfft2, _pruned_irfft2
+    D1, D2, I1, I2 = _build_pruned_dft_matrices(H, W, modes1, modes2)
+
+    x = torch.randn(B, C, H, W)
+
+    # Forward: pruned DFT vs rfft2
+    x_ft_ref = torch.fft.rfft2(x)[:, :, :modes1, :modes2]
+    x_ft_pruned = _pruned_rfft2(x, D1, D2)
+    fwd_error = (x_ft_pruned - x_ft_ref).abs().max().item()
+    fwd_rel = (x_ft_pruned - x_ft_ref).norm() / x_ft_ref.norm()
+    print(f"  Forward DFT:  max_abs_err={fwd_error:.2e}, rel_err={fwd_rel.item():.2e}")
+    assert fwd_rel.item() < 1e-4, f"Forward DFT error {fwd_rel.item():.2e} exceeds 1e-4"
+
+    # Inverse: pruned IDFT vs irfft2
+    y_ref = torch.fft.irfft2(x_ft_ref, s=(H, W))
+    y_pruned = _pruned_irfft2(x_ft_pruned, I1, I2, H, W)
+    inv_error = (y_pruned - y_ref).abs().max().item()
+    inv_rel = (y_pruned - y_ref).norm() / y_ref.norm()
+    print(f"  Inverse DFT:  max_abs_err={inv_error:.2e}, rel_err={inv_rel.item():.2e}")
+    assert inv_rel.item() < 1e-4, f"Inverse DFT error {inv_rel.item():.2e} exceeds 1e-4"
+
+    # End-to-end: pruned rfft2 → complex matmul → pruned irfft2 vs full FFT path
+    conv_ref = SpectralConv2d(C, 3, modes1, modes2, kernel='python')
+    conv_p = SpectralConv2d(C, 3, modes1, modes2, kernel='pruned', H=H, W=W)
+    conv_p.weights_real.data.copy_(conv_ref.weights_real.data)
+    conv_p.weights_imag.data.copy_(conv_ref.weights_imag.data)
+
+    y_ref = conv_ref(x)
+    y_p = conv_p(x)
+    e2e_rel = (y_p - y_ref).norm() / y_ref.norm()
+    print(f"  End-to-end:   rel_err vs FFT path = {e2e_rel.item():.2e}")
+    assert e2e_rel.item() < 1e-4, f"End-to-end error {e2e_rel.item():.2e} exceeds 1e-4"
+    print("  [OK] Pruned DFT matches reference within tolerance\n")
 
 
 def benchmark(sizes=None):
@@ -174,18 +223,22 @@ def benchmark(sizes=None):
         sizes = [(64, 64), (128, 128), (256, 256)]
 
     print("=" * 60)
-    print("Test 6: Performance benchmark")
+    print("Test 7: Performance benchmark")
     print(f"{'Config':<18} {'Size':<10} {'Forward (ms)':<15} {'Backward (ms)':<15} {'Mem (MB)':<12}")
     print("-" * 70)
 
     configs = [
-        ('default (16→16)', 16, 16, 16),
-        ('official (32→64)', 32, 64, 16),
+        ('default (16→16)', 16, 16, 16, False),
+        ('official (32→64)', 32, 64, 16, False),
+        ('pruned (16→16)', 16, 16, 16, True),
     ]
 
-    for label, cin, cout, modes in configs:
-        conv = SpectralConv2d(cin, cout, modes1=modes, modes2=modes)
+    for label, cin, cout, modes, use_pruned in configs:
         for H, W in sizes:
+            kwargs = {}
+            if use_pruned:
+                kwargs = {'kernel': 'pruned', 'H': H, 'W': W}
+            conv = SpectralConv2d(cin, cout, modes1=modes, modes2=modes, **kwargs)
             try:
                 x = torch.randn(4, cin, H, W)
 
@@ -227,6 +280,7 @@ if __name__ == '__main__':
     test_backward()
     test_3d_forward()
     test_kernel_backends()
+    test_pruned_dft_accuracy()
     benchmark()
     print("\n" + "=" * 60)
-    print("All 6 tests completed!")
+    print("All 7 tests completed!")
