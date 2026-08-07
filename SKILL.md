@@ -114,14 +114,14 @@ python test_cpp_extension.py  # 验证 C++ vs Python 一致性
 pip install -r track5/requirements.txt
 ```
 
-### 2. SpectralConv2d 正确性验证（6 项测试）
+### 2. SpectralConv2d 正确性验证（8 项测试）
 
 ```bash
 cd track5/spectral_conv2d
 python test_spectral.py
 ```
 
-预期输出：6 项测试全部 PASS（含 kernel='python'|'matmul'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
+预期输出：8 项测试全部 PASS（含 kernel='python'|'matmul'|'pruned'|'supa'|'cpp' 多后端覆盖），相对误差 1.15e-07，gradcheck 通过。
 
 ### 3. PINN 训练 + 可视化
 
@@ -162,10 +162,10 @@ print(f'Inference OK: {T.shape}')
 1. **模块化设计：** 算子、模型、训练、可视化各自独立模块
 2. **可复现性：** 固定随机种子，提供解析解验证
 3. **GPU 适配：** PyTorch → torch_br 完整映射表 + SUPA API 真实调用 + 自动 fallback
-4. **多 kernel 注入：** SpectralConv2d/3d 支持 `kernel='python'|'matmul'|'supa'|'cpp'` 四后端切换
+4. **多 kernel 注入：** SpectralConv2d/3d 支持 `kernel='python'|'matmul'|'pruned'|'supa'|'cpp'` 五后端切换
 5. **自动调优：** `tune.py` 对 modes/batch/resolution/kernel 四维网格搜索，支持 BIREN/CUDA/CPU，输出最优配置 + kernel 后端对比
 6. **反向传播优化：** `ctx.needs_input_grad` 跳过冻结权重的无用 dw 计算 (~40% 反向节省)
-7. **Agent 协作：** 10 段有效交互日志覆盖全部 6 种场景
+7. **Agent 协作：** 13 段有效交互日志覆盖全部 6 种场景
 8. **CI/CD：** GitHub Actions 自动运行 test_spectral.py + PINN 推理 + compat 检查
 
 ## 已知限制
@@ -189,7 +189,7 @@ track5-model-operator/
 └── track5/
 ├── spectral_conv2d/          # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py    #   autograd.Function + 2D/3D
-│   ├── test_spectral.py      #   6项测试 (形状/精度/梯度/3D/kernel多后端/性能)
+│   ├── test_spectral.py      #   8项测试 (形状/精度/梯度/3D/边界/kernel/DFT/性能)
 │   ├── test_cpp_extension.py #   C++ extension 验证 (5项)
 │   ├── tune.py               #   自动调优 (modes/batch/resolution/kernel网格搜索, BIREN/CUDA/CPU)
 │   └── cpp/                  #   torch.extension (C++/ATen)
@@ -209,7 +209,7 @@ track5-model-operator/
 │   ├── compat.py             #   环境检测 + FFT fallback + SUPA kernel 映射
 │   └── adaptation_guide.md   #   完整适配指南
 ├── biren_test_results.md     # BIREN 实机测试结果
-├── agent_logs/               # 10 段 Agent 交互日志
+├── agent_logs/               # 13 段 Agent 交互日志
 │   ├── 01_operator_design.md
 │   ├── 02_operator_debug.md
 │   ├── 03_model_architecture.md

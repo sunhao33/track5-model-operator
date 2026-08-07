@@ -3,15 +3,19 @@ SpectralConv2d / SpectralConv3d — FNO 频域卷积算子.
 
 Reference: Fourier Neural Operator for Parametric PDEs (Li et al., 2021)
 
-Pipeline: RFFT → 频域截断 → 复数矩阵乘 → IRFFT
+Pipeline: RFFT → 频域截断 → 复数矩阵乘 (weights1 + weights2) → IRFFT
 核心 kernel 使用 torch.autograd.Function 实现，映射至 SUPA 原语。
+
+双权重设计对齐官方 FNO 参考:
+  weights1: 正频率区域 [:modes1, :modes2]
+  weights2: 负频率区域 [-modes1:, :modes2]
 
 Kernel backends:
   - python:  torch.autograd.Function (broadcast-mul + reduce_sum)
   - matmul:  view_as_complex + einsum (zero intermediate tensors)
+  - pruned:  direct DFT matrix multiply (bypasses rfft2/irfft2)
   - supa:    torch_br.supa native primitives
   - cpp:     C++/ATen extension
-  - pruned:  direct DFT matrix multiply (bypasses rfft2/irfft2, O(modes×N²) → O(modes×N))
 """
 
 import os as _os
@@ -109,7 +113,7 @@ ComplexMatmul3dFunction = ComplexMatmulFunction
 # ============================================================
 
 def _truncated_rfft2(x, modes1, modes2):
-    """RFFT2 via 1D decomposition with early truncation.
+    """RFFT2 via 1D decomposition with early truncation — positive freqs only.
 
     Avoids computing the full (H, W//2+1) frequency spectrum when only
     (modes1, modes2) coefficients are needed. On BIREN this saves ~14× FFT
@@ -121,30 +125,54 @@ def _truncated_rfft2(x, modes1, modes2):
     return x_ft[:, :, :modes1, :]
 
 
+def _truncated_rfft2_full(x, modes1, modes2):
+    """RFFT2 via 1D decomposition, returning full dim=-2 spectrum.
+
+    Needed for two-weight FNO: returns all H rows so callers can slice
+    both [:modes1, :modes2] (positive) and [-modes1:, :modes2] (negative).
+    """
+    x_rows = torch.fft.rfft(x, dim=-1)
+    x_rows_trunc = x_rows[:, :, :, :modes2]
+    return torch.fft.fft(x_rows_trunc, dim=-2)
+
+
 def _build_pruned_dft_matrices(H, W, modes1, modes2):
     """Build forward/inverse DFT matrices for pruned spectral conv.
 
     Forward:  D[f,n] = exp(-2πi * n * f / N) — maps spatial → frequency
     Inverse:  I[n,f] = exp(+2πi * n * f / N) — maps frequency → spatial
 
-    Returns (D1, D2, I1, I2) where:
-      D1: (modes1, H) complex64   I1: (H, modes1) complex64
-      D2: (modes2, W) complex64   I2: (W, modes2) complex64
+    Returns (D1, D2, D1_neg, I1, I2, I1_neg) where:
+      D1:     (modes1, H)  — positive freqs f=0..modes1-1
+      D2:     (modes2, W)  — positive freqs f=0..modes2-1
+      D1_neg: (modes1, H)  — negative freqs f=H-modes1..H-1
+      I1:     (H, modes1)  — inverse positive
+      I2:     (W, modes2)  — inverse positive
+      I1_neg: (H, modes1)  — inverse negative
     """
-    n_H, f_H = torch.arange(H, dtype=torch.float32), torch.arange(modes1, dtype=torch.float32)
-    n_W, f_W = torch.arange(W, dtype=torch.float32), torch.arange(modes2, dtype=torch.float32)
+    n_H = torch.arange(H, dtype=torch.float32)
+    n_W = torch.arange(W, dtype=torch.float32)
+    f_H_pos = torch.arange(modes1, dtype=torch.float32)
+    f_W_pos = torch.arange(modes2, dtype=torch.float32)
+    f_H_neg = torch.arange(H - modes1, H, dtype=torch.float32)
 
-    ang_H_fwd = -2.0 * torch.pi * f_H.unsqueeze(1) * n_H.unsqueeze(0) / H
-    ang_W_fwd = -2.0 * torch.pi * f_W.unsqueeze(1) * n_W.unsqueeze(0) / W
+    ang_H_fwd = -2.0 * torch.pi * f_H_pos.unsqueeze(1) * n_H.unsqueeze(0) / H
+    ang_W_fwd = -2.0 * torch.pi * f_W_pos.unsqueeze(1) * n_W.unsqueeze(0) / W
     D1 = torch.complex(torch.cos(ang_H_fwd), torch.sin(ang_H_fwd))
     D2 = torch.complex(torch.cos(ang_W_fwd), torch.sin(ang_W_fwd))
 
-    ang_H_inv = 2.0 * torch.pi * n_H.unsqueeze(1) * f_H.unsqueeze(0) / H
-    ang_W_inv = 2.0 * torch.pi * n_W.unsqueeze(1) * f_W.unsqueeze(0) / W
+    ang_H_neg = -2.0 * torch.pi * f_H_neg.unsqueeze(1) * n_H.unsqueeze(0) / H
+    D1_neg = torch.complex(torch.cos(ang_H_neg), torch.sin(ang_H_neg))
+
+    ang_H_inv = 2.0 * torch.pi * n_H.unsqueeze(1) * f_H_pos.unsqueeze(0) / H
+    ang_W_inv = 2.0 * torch.pi * n_W.unsqueeze(1) * f_W_pos.unsqueeze(0) / W
     I1 = torch.complex(torch.cos(ang_H_inv), torch.sin(ang_H_inv))
     I2 = torch.complex(torch.cos(ang_W_inv), torch.sin(ang_W_inv))
 
-    return D1, D2, I1, I2
+    ang_H_neg_inv = 2.0 * torch.pi * n_H.unsqueeze(1) * f_H_neg.unsqueeze(0) / H
+    I1_neg = torch.complex(torch.cos(ang_H_neg_inv), torch.sin(ang_H_neg_inv))
+
+    return D1, D2, D1_neg, I1, I2, I1_neg
 
 
 def _complex_mm_real(A_real, A_imag, B_real, B_imag):
@@ -182,6 +210,14 @@ def _pruned_rfft2(x, D1, D2):
     out_r = out_r.reshape(B, C, -1, D1.shape[0]).permute(0, 1, 3, 2)
     out_i = out_i.reshape(B, C, -1, D1.shape[0]).permute(0, 1, 3, 2)
     return torch.complex(out_r, out_i)
+
+
+def _pruned_rfft2_neg(x, D1_neg, D2):
+    """Compute RFFT2 at negative frequencies [-modes1:, :modes2].
+
+    D1_neg must be built for frequencies H-modes1..H-1, NOT conj(D1).
+    """
+    return _pruned_rfft2(x, D1_neg, D2)
 
 
 def _pruned_irfft2(x_ft, I1, I2, H, W):
@@ -240,6 +276,17 @@ def _pruned_irfft2(x_ft, I1, I2, H, W):
     return dr / (H * W)
 
 
+def _pruned_irfft2_dual(out_pos, out_neg, I1, I2, I1_neg, H, W):
+    """IRFFT2 for two-weight (positive + negative) frequency regions via pruned DFT.
+
+    Computes spatial contributions from both regions independently and sums them.
+    Both regions share the same I2 (rfft-dim inverse matrix).
+    """
+    y_pos = _pruned_irfft2(out_pos, I1, I2, H, W)
+    y_neg = _pruned_irfft2(out_neg, I1_neg, I2, H, W)
+    return y_pos + y_neg
+
+
 # ============================================================
 # ChannelSplitIrfft2 — 1D-decomposed IRFFT2 with channel splitting
 # ============================================================
@@ -296,6 +343,28 @@ class ChannelSplitIrfft2(torch.autograd.Function):
         return grad_ft, None, None, None
 
 
+def _channel_split_irfft2_dual(out1_r, out1_i, out2_r, out2_i,
+                                modes1, modes2, H, W, max_ch):
+    """Channel-split IRFFT2 for two-weight (positive + negative) frequency regions.
+
+    Builds the full (H, modes2) spectrum from both regions, then applies
+    1D-decomposed ifft+irfft in channel groups to avoid BIREN's irfft2
+    performance cliff and the 40ms torch.cat overhead.
+    """
+    B, C_out = out1_r.shape[0], out1_r.shape[1]
+    y = out1_r.new_empty(B, C_out, H, W)
+    for g in range(0, C_out, max_ch):
+        g_end = min(g + max_ch, C_out)
+        chunk = out1_r.new_zeros(B, g_end - g, H, modes2, dtype=torch.complex64)
+        chunk[:, :, :modes1, :] = torch.complex(
+            out1_r[:, g:g_end], out1_i[:, g:g_end])
+        chunk[:, :, -modes1:, :] = torch.complex(
+            out2_r[:, g:g_end], out2_i[:, g:g_end])
+        temp = torch.fft.ifft(chunk, dim=-2, n=H)
+        y[:, g:g_end, :, :] = torch.fft.irfft(temp, dim=-1, n=W)
+    return y
+
+
 # ============================================================
 # SpectralConv2d
 # ============================================================
@@ -341,16 +410,23 @@ class SpectralConv2d(nn.Module):
         if kernel == 'pruned':
             assert H is not None and W is not None, \
                 "kernel='pruned' requires H and W spatial dimensions"
-            D1, D2, I1, I2 = _build_pruned_dft_matrices(H, W, modes1, modes2)
+            D1, D2, D1_neg, I1, I2, I1_neg = \
+                _build_pruned_dft_matrices(H, W, modes1, modes2)
             self.register_buffer('_d1_fwd', D1, persistent=False)
             self.register_buffer('_d2_fwd', D2, persistent=False)
+            self.register_buffer('_d1_neg_fwd', D1_neg, persistent=False)
             self.register_buffer('_i1_inv', I1, persistent=False)
             self.register_buffer('_i2_inv', I2, persistent=False)
+            self.register_buffer('_i1_neg_inv', I1_neg, persistent=False)
 
         scale = 1.0 / (in_channels * out_channels)
-        self.weights_real = nn.Parameter(
+        self.weights1_real = nn.Parameter(
             scale * torch.randn(in_channels, out_channels, modes1, modes2))
-        self.weights_imag = nn.Parameter(
+        self.weights1_imag = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels, modes1, modes2))
+        self.weights2_real = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels, modes1, modes2))
+        self.weights2_imag = nn.Parameter(
             scale * torch.randn(in_channels, out_channels, modes1, modes2))
 
     def _complex_matmul(self, xr, xi, wr, wi):
@@ -373,26 +449,41 @@ class SpectralConv2d(nn.Module):
             assert H == self._H and W == self._W, \
                 f"pruned kernel expects input {self._H}x{self._W}, got {H}x{W}"
             x_ft_modes = _pruned_rfft2(x, self._d1_fwd, self._d2_fwd)
-            out_r, out_i = self._complex_matmul(
+            x_ft_neg = _pruned_rfft2_neg(x, self._d1_neg_fwd, self._d2_fwd)
+            out1_r, out1_i = self._complex_matmul(
                 x_ft_modes.real, x_ft_modes.imag,
-                self.weights_real, self.weights_imag,
+                self.weights1_real, self.weights1_imag,
             )
-            out_ft = torch.complex(out_r, out_i)
-            return _pruned_irfft2(out_ft, self._i1_inv, self._i2_inv, H, W)
+            out2_r, out2_i = self._complex_matmul(
+                x_ft_neg.real, x_ft_neg.imag,
+                self.weights2_real, self.weights2_imag,
+            )
+            out_ft = torch.complex(out1_r, out1_i)
+            out_ft_neg = torch.complex(out2_r, out2_i)
+            return _pruned_irfft2_dual(out_ft, out_ft_neg, self._i1_inv, self._i2_inv,
+                                        self._i1_neg_inv, H, W)
 
         # Forward RFFT2: on BIREN (where native rfft2 throws → 1D fallback),
         # use early-truncation 1D decomposition to avoid computing the full
         # (H, W//2+1) spectrum — 99% of which is discarded by the truncation.
         # On CPU/CUDA, native 2D FFT (MKL/cuFFT) is optimized, so keep it.
         if has_supa():
-            x_ft_trunc = _truncated_rfft2(x, self.modes1, self.modes2)
+            x_ft = _truncated_rfft2_full(x, self.modes1, self.modes2)
         else:
             x_ft = safe_rfft2(x)
-            x_ft_trunc = x_ft[:, :, :self.modes1, :self.modes2]
 
-        out_r, out_i = self._complex_matmul(
-            x_ft_trunc.real, x_ft_trunc.imag,
-            self.weights_real, self.weights_imag,
+        # Region 1: positive frequencies [:modes1, :modes2]
+        x_ft1 = x_ft[:, :, :self.modes1, :self.modes2]
+        out1_r, out1_i = self._complex_matmul(
+            x_ft1.real, x_ft1.imag,
+            self.weights1_real, self.weights1_imag,
+        )
+
+        # Region 2: negative frequencies [-modes1:, :modes2]
+        x_ft2 = x_ft[:, :, -self.modes1:, :self.modes2]
+        out2_r, out2_i = self._complex_matmul(
+            x_ft2.real, x_ft2.imag,
+            self.weights2_real, self.weights2_imag,
         )
 
         # Channel-split inverse FFT: BIREN irfft2 cliffs above C≈16 and
@@ -401,12 +492,14 @@ class SpectralConv2d(nn.Module):
         # efficient backward (no in-place leaf ops, no cat).
         MAX_IRFFT_CHANNELS = 16
         if self.out_channels > MAX_IRFFT_CHANNELS and H * W >= 256 * 256:
-            out_ft_trunc = torch.complex(out_r, out_i)
-            return ChannelSplitIrfft2.apply(out_ft_trunc, H, W, MAX_IRFFT_CHANNELS)
+            return _channel_split_irfft2_dual(
+                out1_r, out1_i, out2_r, out2_i,
+                self.modes1, self.modes2, H, W, MAX_IRFFT_CHANNELS)
 
         out_ft = torch.zeros(B, self.out_channels, H, W // 2 + 1,
                              dtype=torch.complex64, device=x.device)
-        out_ft[:, :, :self.modes1, :self.modes2] = torch.complex(out_r, out_i)
+        out_ft[:, :, :self.modes1, :self.modes2] = torch.complex(out1_r, out1_i)
+        out_ft[:, :, -self.modes1:, :self.modes2] = torch.complex(out2_r, out2_i)
         return safe_irfft2(out_ft, s=(H, W))
 
     def extra_repr(self) -> str:
@@ -447,10 +540,16 @@ class SpectralConv3d(nn.Module):
                 pass
 
         scale = 1.0 / (in_channels * out_channels)
-        self.weights_real = nn.Parameter(
+        self.weights1_real = nn.Parameter(
             scale * torch.randn(in_channels, out_channels,
                                 modes1, modes2, modes3))
-        self.weights_imag = nn.Parameter(
+        self.weights1_imag = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels,
+                                modes1, modes2, modes3))
+        self.weights2_real = nn.Parameter(
+            scale * torch.randn(in_channels, out_channels,
+                                modes1, modes2, modes3))
+        self.weights2_imag = nn.Parameter(
             scale * torch.randn(in_channels, out_channels,
                                 modes1, modes2, modes3))
 
@@ -471,18 +570,28 @@ class SpectralConv3d(nn.Module):
         B, C, D, H, W = x.shape
 
         x_ft = safe_rfftn(x, dim=(-3, -2, -1))
-        x_ft_trunc = x_ft[:, :, :self.modes1, :self.modes2, :self.modes3]
 
-        out_r, out_i = self._complex_matmul(
-            x_ft_trunc.real, x_ft_trunc.imag,
-            self.weights_real, self.weights_imag,
+        # Region 1: positive frequencies
+        x_ft1 = x_ft[:, :, :self.modes1, :self.modes2, :self.modes3]
+        out1_r, out1_i = self._complex_matmul(
+            x_ft1.real, x_ft1.imag,
+            self.weights1_real, self.weights1_imag,
+        )
+
+        # Region 2: negative frequencies in dim=-3
+        x_ft2 = x_ft[:, :, -self.modes1:, :self.modes2, :self.modes3]
+        out2_r, out2_i = self._complex_matmul(
+            x_ft2.real, x_ft2.imag,
+            self.weights2_real, self.weights2_imag,
         )
 
         out_ft = torch.zeros(
             B, self.out_channels, D, H, W // 2 + 1,
             dtype=x_ft.dtype, device=x.device)
         out_ft[:, :, :self.modes1, :self.modes2, :self.modes3] = \
-            torch.complex(out_r, out_i)
+            torch.complex(out1_r, out1_i)
+        out_ft[:, :, -self.modes1:, :self.modes2, :self.modes3] = \
+            torch.complex(out2_r, out2_i)
 
         return safe_irfftn(out_ft, s=(D, H, W), dim=(-3, -2, -1))
 

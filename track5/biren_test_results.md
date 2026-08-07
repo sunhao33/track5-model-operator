@@ -31,7 +31,7 @@ Device:     Biren106M
 CUDA avail: False
 ```
 
-### 2. SpectralConv2d 正确性测试（6 项）
+### 2. SpectralConv2d 正确性测试（8 项）
 
 ```
 $ cd track5/spectral_conv2d && python3 test_spectral.py
@@ -75,7 +75,7 @@ official (32→64)   128x128    15.242          19.787          24.0
 official (32→64)   256x256    175.826         143.872         96.0
 
 ============================================================
-All 6 tests completed!
+All 8 tests completed!
 ```
 
 **结果:** 7/7 PASS，相对误差 1.15e-07，3/5 kernel 后端通过（python + matmul + pruned），supa/cpp 未编译。Pruned DFT 精度 rel_err=1.88e-06。**

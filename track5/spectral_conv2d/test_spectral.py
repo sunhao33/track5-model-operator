@@ -51,13 +51,21 @@ def test_relative_error():
     conv = SpectralConv2d(C_in, C_out, modes1, modes2)
     x = torch.randn(B, C_in, H, W)
 
-    x_ft = torch.fft.rfft2(x)
-    xc = x_ft[:, :, :modes1, :modes2]
-    wc = torch.complex(conv.weights_real, conv.weights_imag)
-    ref_ft = torch.einsum('bimn,iomn->bomn', xc, wc)
+    x_ft = torch.fft.rfft2(x)                           # (B, C_in, H, W//2+1)
+    wc1 = torch.complex(conv.weights1_real, conv.weights1_imag)
+    wc2 = torch.complex(conv.weights2_real, conv.weights2_imag)
+
+    # Region 1: positive frequencies [:modes1, :modes2]
+    xc1 = x_ft[:, :, :modes1, :modes2]
+    ref1 = torch.einsum('bimn,iomn->bomn', xc1, wc1)
+
+    # Region 2: negative frequencies [-modes1:, :modes2]
+    xc2 = x_ft[:, :, -modes1:, :modes2]
+    ref2 = torch.einsum('bimn,iomn->bomn', xc2, wc2)
 
     y_ft_ref = torch.zeros(B, C_out, H, W // 2 + 1, dtype=torch.complex64)
-    y_ft_ref[:, :, :modes1, :modes2] = ref_ft
+    y_ft_ref[:, :, :modes1, :modes2] = ref1
+    y_ft_ref[:, :, -modes1:, :modes2] = ref2
     y_ref = torch.fft.irfft2(y_ft_ref, s=(H, W))
 
     y_conv = conv(x)
@@ -73,11 +81,13 @@ def test_relative_error():
     conv2 = SpectralConv2d(C_in2, C_out2, m1, m2)
     x2 = torch.randn(B2, C_in2, H2, W2)
     x2_ft = torch.fft.rfft2(x2)
-    xc2 = x2_ft[:, :, :m1, :m2]
-    wc2 = torch.complex(conv2.weights_real, conv2.weights_imag)
-    ref2 = torch.einsum('bimn,iomn->bomn', xc2, wc2)
+    w2c1 = torch.complex(conv2.weights1_real, conv2.weights1_imag)
+    w2c2 = torch.complex(conv2.weights2_real, conv2.weights2_imag)
+    ref2a = torch.einsum('bimn,iomn->bomn', x2_ft[:, :, :m1, :m2], w2c1)
+    ref2b = torch.einsum('bimn,iomn->bomn', x2_ft[:, :, -m1:, :m2], w2c2)
     y2_ref_ft = torch.zeros(B2, C_out2, H2, W2 // 2 + 1, dtype=torch.complex64)
-    y2_ref_ft[:, :, :m1, :m2] = ref2
+    y2_ref_ft[:, :, :m1, :m2] = ref2a
+    y2_ref_ft[:, :, -m1:, :m2] = ref2b
     y2_ref = torch.fft.irfft2(y2_ref_ft, s=(H2, W2))
     y2_conv = conv2(x2)
     err2 = (y2_conv - y2_ref).norm() / y2_ref.norm()
@@ -99,11 +109,15 @@ def test_backward():
     loss.backward()
 
     assert x.grad is not None, "x.grad is None"
-    assert conv.weights_real.grad is not None, "weights_real.grad is None"
-    assert conv.weights_imag.grad is not None, "weights_imag.grad is None"
-    print(f"  x.grad norm:      {x.grad.norm().item():.4f}")
-    print(f"  w_real.grad norm: {conv.weights_real.grad.norm().item():.4f}")
-    print(f"  w_imag.grad norm: {conv.weights_imag.grad.norm().item():.4f}")
+    assert conv.weights1_real.grad is not None, "weights1_real.grad is None"
+    assert conv.weights1_imag.grad is not None, "weights1_imag.grad is None"
+    assert conv.weights2_real.grad is not None, "weights2_real.grad is None"
+    assert conv.weights2_imag.grad is not None, "weights2_imag.grad is None"
+    print(f"  x.grad norm:        {x.grad.norm().item():.4f}")
+    print(f"  w1_real.grad norm:  {conv.weights1_real.grad.norm().item():.4f}")
+    print(f"  w1_imag.grad norm:  {conv.weights1_imag.grad.norm().item():.4f}")
+    print(f"  w2_real.grad norm:  {conv.weights2_real.grad.norm().item():.4f}")
+    print(f"  w2_imag.grad norm:  {conv.weights2_imag.grad.norm().item():.4f}")
     print("  [OK] Backward passes correctly")
 
     # gradcheck on ComplexMatmulFunction
@@ -144,13 +158,13 @@ def test_3d():
     loss = y.sum()
     loss.backward()
     assert x.grad is not None, "x.grad is None"
-    assert conv.weights_real.grad is not None, "weights_real.grad is None"
-    assert conv.weights_imag.grad is not None, "weights_imag.grad is None"
+    assert conv.weights1_real.grad is not None, "weights1_real.grad is None"
+    assert conv.weights1_imag.grad is not None, "weights1_imag.grad is None"
     assert not torch.isnan(x.grad).any(), "x.grad contains NaN"
-    assert not torch.isnan(conv.weights_real.grad).any(), "w_real.grad contains NaN"
-    print(f"    x.grad norm:      {x.grad.norm().item():.4f}")
-    print(f"    w_real.grad norm: {conv.weights_real.grad.norm().item():.4f}")
-    print(f"    w_imag.grad norm: {conv.weights_imag.grad.norm().item():.4f}")
+    assert not torch.isnan(conv.weights1_real.grad).any(), "w1_real.grad contains NaN"
+    print(f"    x.grad norm:        {x.grad.norm().item():.4f}")
+    print(f"    w1_real.grad norm:  {conv.weights1_real.grad.norm().item():.4f}")
+    print(f"    w1_imag.grad norm:  {conv.weights1_imag.grad.norm().item():.4f}")
     print("    [OK] Backward passes, no NaN")
 
     # 4c. gradcheck (3D path, 5D tensors)
@@ -190,11 +204,15 @@ def test_3d():
     conv = SpectralConv3d(2, 3, modes1=3, modes2=4, modes3=5)
     x = torch.randn(1, 2, 8, 10, 12)
     x_ft = torch.fft.rfftn(x, dim=(-3, -2, -1))
-    xc = x_ft[:, :, :3, :4, :5]
-    wc = torch.complex(conv.weights_real, conv.weights_imag)
-    ref_ft = torch.einsum('bimno,ijmno->bjmno', xc, wc)
+
+    wc1 = torch.complex(conv.weights1_real, conv.weights1_imag)
+    wc2 = torch.complex(conv.weights2_real, conv.weights2_imag)
+    ref1 = torch.einsum('bimno,ijmno->bjmno', x_ft[:, :, :3, :4, :5], wc1)
+    ref2 = torch.einsum('bimno,ijmno->bjmno', x_ft[:, :, -3:, :4, :5], wc2)
+
     ref_ft_pad = torch.zeros(1, 3, 8, 10, 6, dtype=torch.complex64)
-    ref_ft_pad[:, :, :3, :4, :5] = ref_ft
+    ref_ft_pad[:, :, :3, :4, :5] = ref1
+    ref_ft_pad[:, :, -3:, :4, :5] = ref2
     y_ref = torch.fft.irfftn(ref_ft_pad, s=(8, 10, 12), dim=(-3, -2, -1))
     y_conv = conv(x)
     rel_error = (y_conv - y_ref).norm() / y_ref.norm()
@@ -285,7 +303,7 @@ def test_kernel_backends():
             assert y.shape == (B, C_out, H, W), f"Shape mismatch: {y.shape}"
             loss = y.sum()
             loss.backward()
-            assert conv.weights_real.grad is not None, "weights_real.grad is None"
+            assert conv.weights1_real.grad is not None, "weights1_real.grad is None"
             print(f"  kernel='{kernel_name}': [OK] fwd+bwd passed, shape={y.shape}")
             tested += 1
         except Exception as e:
@@ -307,7 +325,7 @@ def test_pruned_dft_accuracy():
     modes1, modes2 = 12, 12
 
     from spectral_conv2d import _build_pruned_dft_matrices, _pruned_rfft2, _pruned_irfft2
-    D1, D2, I1, I2 = _build_pruned_dft_matrices(H, W, modes1, modes2)
+    D1, D2, _D1_neg, I1, I2, _I1_neg = _build_pruned_dft_matrices(H, W, modes1, modes2)
 
     x = torch.randn(B, C, H, W)
 
@@ -325,8 +343,10 @@ def test_pruned_dft_accuracy():
 
     conv_ref = SpectralConv2d(C, 3, modes1, modes2, kernel='python')
     conv_p = SpectralConv2d(C, 3, modes1, modes2, kernel='pruned', H=H, W=W)
-    conv_p.weights_real.data.copy_(conv_ref.weights_real.data)
-    conv_p.weights_imag.data.copy_(conv_ref.weights_imag.data)
+    conv_p.weights1_real.data.copy_(conv_ref.weights1_real.data)
+    conv_p.weights1_imag.data.copy_(conv_ref.weights1_imag.data)
+    conv_p.weights2_real.data.copy_(conv_ref.weights2_real.data)
+    conv_p.weights2_imag.data.copy_(conv_ref.weights2_imag.data)
     y_ref = conv_ref(x)
     y_p = conv_p(x)
     e2e_rel = (y_p - y_ref).norm() / y_ref.norm()

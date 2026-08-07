@@ -189,7 +189,7 @@ auto out_real = ac - bd;                            // → SUPA elementwise_sub
 | 正确性 | 35% | 相对误差 1.15e-07 (einsum交叉验证), gradcheck 通过 |
 | 性能 | 25% | BIREN kernel-only 2.15×, 端到端 1.1-1.5× (FFT瓶颈), SDK修复后预期5-10× |
 | 代码质量 | 10% | torch.autograd.Function + torch.extension (BIREN 环境编译通过) |
-| Agent 开发 | 15% | 10 段交互日志，6 种场景 |
+| Agent 开发 | 15% | 13 段交互日志，6 种场景 |
 | 扩展能力 | 15% | 2D + 3D 版本，BIREN 硬件验证，完整 SUPA 映射 |
 
 ---

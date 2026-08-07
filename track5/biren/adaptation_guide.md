@@ -175,7 +175,7 @@ print(f"PINN memory: {mem['total']:.1f} MB")
 
 在 BIREN GPU 上完成以下验证:
 
-- [ ] `test_spectral.py` 全部 6 项测试通过
+- [ ] `test_spectral.py` 全部 8 项测试通过
 - [ ] PINN 模型加载并完成单次前向推理
 - [ ] 输出数值与 CPU baseline 对比误差 < 1e-3
 - [ ] 显存占用在限额以内

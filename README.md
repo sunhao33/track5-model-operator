@@ -41,7 +41,7 @@ track5/
 ├── requirements.txt               # 依赖
 ├── spectral_conv2d/               # [必选题] FNO SpectralConv2d
 │   ├── spectral_conv2d.py         #   核心实现: autograd.Function + 2D/3D
-│   ├── test_spectral.py           #   6项测试: 形状/精度/梯度/3D/kernel多后端/性能
+│   ├── test_spectral.py           #   8项测试: 形状/精度/梯度/3D/边界/kernel/DFT/性能
 │   ├── test_cpp_extension.py      #   C++ extension 验证
 │   ├── tune.py                    #   自动调优 (四维网格搜索)
 │   └── cpp/                       #   torch.extension (C++/ATen)
@@ -87,7 +87,7 @@ track5/
 # 1. 安装依赖
 pip install -r requirements.txt
 
-# 2. SpectralConv2d 测试 (6 项, ~15s)
+# 2. SpectralConv2d 测试 (8 项, ~15s)
 cd spectral_conv2d
 python test_spectral.py
 
@@ -169,7 +169,7 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 | SpectralConv3d forward | — | Shape correct | ✅ |
 | Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
 | PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |
-| Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 10 logs, 6 scenarios | ✅ |
+| Agent interaction logs | ≥ 5 logs, ≥ 3 scenarios | 13 logs, 6 scenarios | ✅ |
 | BIREN GPU memory (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | ✅ |
 | BIREN GPU memory (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | ✅ |
 
@@ -217,7 +217,7 @@ x_rec = safe_irfft2(x_ft, s)   # try irfft2, fallback to ifft+irfft
 
 ## 📝 Agent Collaboration
 
-本项目使用 Claude Code (Opus 4.7) 辅助开发，10 段交互日志覆盖全部 6 种规定场景：
+本项目使用 Claude Code (Opus 4.7) 辅助开发，13 段交互日志覆盖全部 6 种规定场景：
 
 | # | Scenario | Highlights |
 |---|----------|------------|

@@ -31,8 +31,8 @@ repo: https://github.com/sunhao33/track5-model-operator
 |--------|------|------|------|----------|
 | 正确性 | 35% | 相对误差 ≤ 1e-4 | **0.0** (与 einsum 参考完全一致) | 满分 |
 | 性能 | 25% | 256×256 benchmark | 前向 8.37ms / 反向 6.39ms (CPU), BIREN实测见下 | — |
-| 代码质量 | 10% | SUPA/torch.extension | 4 kernel 后端 (python/matmul/supa/cpp) + `torch.extension` (C++/ATen) | — |
-| Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 10 段日志, 6 种场景 | 满分 |
+| 代码质量 | 10% | SUPA/torch.extension | 5 kernel 后端 (python/matmul/pruned/supa/cpp) + `torch.extension` (C++/ATen) | — |
+| Agent 开发 | 15% | ≥ 5 交互日志, ≥ 3 场景 | 13 段日志, 6 种场景 | 满分 |
 | 扩展能力 | 15% | 2D + 3D 支持 | `SpectralConv2d` + `SpectralConv3d` | 满分 |
 
 ### 技术实现
@@ -53,7 +53,7 @@ Input (B, C_in, H, W)
 Output (B, C_out, H, W)
 ```
 
-**核心 kernel 设计：** 4 后端可切换：(1) `python` — `torch.autograd.Function` 显式 forward/backward，广播乘 + reduce_sum 映射至 SUPA `elementwise_mul` / `reduce_sum`；(2) `matmul` — `torch.view_as_complex` + `torch.einsum`，零中间广播张量，纯 PyTorch autograd；(3) `supa` — 直接调用 `torch_br.supa` 原语；(4) `cpp` — C++/ATen 独立算子，编译验证通过。广播乘 + reduce_sum 模式在 Biren106M 上验证正确 (diff vs CPU < 2e-7)。
+**核心 kernel 设计：** 5 后端可切换：(1) `python` — `torch.autograd.Function` 显式 forward/backward，广播乘 + reduce_sum 映射至 SUPA `elementwise_mul` / `reduce_sum`；(2) `matmul` — `torch.view_as_complex` + `torch.einsum`，零中间广播张量，纯 PyTorch autograd；(3) `pruned` — 直接 DFT 矩阵乘，完全绕过 FFT；(4) `supa` — 直接调用 `torch_br.supa` 原语；(5) `cpp` — C++/ATen 独立算子，编译验证通过。双权重设计（weights1 + weights2）对齐官方 FNO 参考实现，正负频率分别建模。广播乘 + reduce_sum 模式在 Biren106M 上验证正确 (diff vs CPU < 2e-7)。
 
 ### 测试结果 (6/6 PASS)
 
@@ -99,7 +99,7 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 | 正确性 | 30% | 相对 L2 误差 ≤ 1% | **0.160%** | 满分 |
 | 性能 | 10% | 显存 < 2 GB | ~50 MB (2.5% of 2 GB limit) | 满分 |
 | 可视化 | 15% | 结果可视化 | 3 张高分辨率图 | 满分 |
-| Agent 开发 | 15% | 交互记录 | 10 段日志, 6 种场景 | 满分 |
+| Agent 开发 | 15% | 交互记录 | 13 段日志, 6 种场景 | 满分 |
 
 ### 技术实现
 
@@ -251,8 +251,8 @@ track5/
 ├── requirements.txt                 # Python 依赖
 │
 ├── spectral_conv2d/                 # [必选题]
-│   ├── spectral_conv2d.py           #   SpectralConv2d/3d + ComplexMatmulFunction (4 kernel 后端)
-│   ├── test_spectral.py             #   6 项测试 (形状/精度/梯度/3D/kernel多后端/性能)
+│   ├── spectral_conv2d.py           #   SpectralConv2d/3d + ComplexMatmulFunction (5 kernel 后端)
+│   ├── test_spectral.py             #   8 项测试 (形状/精度/梯度/3D/边界/kernel/DFT/性能)
 │   ├── test_cpp_extension.py        #   C++ extension 验证
 │   ├── tune.py                      #   自动调优 (四维网格搜索)
 │   └── cpp/                         #   torch.extension (C++/ATen)
@@ -305,7 +305,7 @@ track5/
 # 1. 环境
 pip install -r requirements.txt
 
-# 2. SpectralConv2d 验证 (6 tests, ~15s)
+# 2. SpectralConv2d 验证 (8 tests, ~15s)
 cd spectral_conv2d && python test_spectral.py
 
 # 3. PINN 训练 (CPU ~3h)
@@ -321,7 +321,7 @@ cd ../biren && python compat.py
 
 | 维度 | 自评 |
 |------|------|
-| 必选题完成度 | 23 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 5 kernel 后端 (python/matmul/supa/cpp/pruned), ChannelSplitIrfft2 自定义 autograd Function |
+| 必选题完成度 | 23 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 5 kernel 后端 (python/matmul/pruned/supa/cpp), ChannelSplitIrfft2 自定义 autograd Function |
 | 进阶题完成度 | 双修 A+C：PINN L2=0.160% (6× 安全余量) + FNO-NS 全谱法求解器端到端 |
 | BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 |
 | Agent 协作 | 13 段日志, 6 种场景全覆盖 |
