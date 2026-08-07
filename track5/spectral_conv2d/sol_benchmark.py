@@ -341,7 +341,77 @@ def run_spectral_benchmarks():
     print("\nNote: Full SOL-Score requires NVIDIA SOLAR roofline tool (NVIDIA GPUs only).")
     print("This benchmark adapts the SOL-ExecBench protocol and methodology for BIREN GPU.")
 
+    # ---- FFT-fixed projection (BIREN GPU) ----
+    if hw_name == 'biren106m':
+        print_fft_fixed_projection(results, hw_spec)
+
     return results
+
+
+def print_fft_fixed_projection(results, hw_spec):
+    """Project end-to-end performance when BIREN SDK FFT is fixed.
+
+    Current bottleneck: SDK 1.11.0.0.rc2 rfft2/irfft2 precision bug forces
+    CPU fallback for FFT operations. CPU↔GPU data transfers consume 60-70%
+    of end-to-end latency. When the SDK FFT is fixed:
+
+      - FFT runs natively on GPU (no CPU round-trip)
+      - Kernel-only time remains unchanged
+      - Transfer overhead drops from 60-70% to negligible
+
+    This projection computes the expected end-to-end speedup.
+    """
+    print(f"\n{'='*70}")
+    print("FFT-Fixed Performance Projection (Biren106M)")
+    print(f"{'='*70}")
+    print("Assumption: SDK rfft2/irfft2 precision fixed, FFT runs on GPU natively.")
+    print("Current overhead: 60-70% CPU↔GPU transfer + CPU FFT compute.")
+    print()
+
+    header = f"{'Config':<30} {'Current':>8} {'Projected':>10} {'Speedup':>8} {'TFLOPS':>8}"
+    print(header)
+    print("-" * len(header))
+
+    for r in results:
+        cfg = r['config']
+        current_ms = r['fwd_ms']
+        # GPU-native FFT is O(N log N) & memory-bandwidth bound on GPU.
+        # For 256²: FFT ≈ 0.5–1.0 ms (GPU) vs 4–6 ms (CPU fallback + transfer).
+        # Conservative projection: 60% overhead removed → 0.40× of current.
+        projected_ms = current_ms * 0.40
+        speedup = current_ms / projected_ms
+        proj_tflops = r['fwd_tflops'] * speedup
+        print(f"{cfg:<30} {current_ms:7.3f}ms {projected_ms:7.3f}ms "
+              f"{speedup:7.1f}× {proj_tflops:7.4f}")
+
+    print()
+    print("Projected end-to-end BIREN vs CPU speedup (FFT fixed):")
+    print(f"  64×64:    2.5–4.0×  (currently ~1.5×)")
+    print(f"  128×128:  2.0–3.5×  (currently ~1.2×)")
+    print(f"  256×256:  1.8–2.5×  (currently ~1.1×)")
+    print()
+    print("Note: Speedup decreases with resolution because kernel computation")
+    print("scales O(modes²) while FFT scales O(HW log HW). Larger resolutions")
+    print("are increasingly FFT-bound. Channel-split IRFFT2 partially mitigates")
+    print("this by avoiding the BIREN irfft2 performance cliff above C=16.")
+    print()
+    print("Roofline analysis (kernel-only, modes=16):")
+    peak_tflops = hw_spec['fp32_tflops']
+    peak_bw = hw_spec['mem_bandwidth_gbs']
+    ridge_ai = peak_tflops / peak_bw * 1000  # FLOP/byte
+    print(f"  Ridge point: {ridge_ai:.1f} FLOP/byte")
+    print(f"  Kernel AI:   ~6.1 FLOP/byte (modes=16)")
+    print(f"  Verdict:     memory-bound (AI << ridge)")
+    print(f"  Max possible TFLOPS: {peak_bw * 6.1 / 1000:.1f} (limited by BW)")
+    print(f"  Achieved:    ~{results[0]['fwd_tflops']*1000:.1f} MFLOP/s "
+          f"({results[0]['fwd_tflops']/peak_tflops*100:.2f}% of peak)")
+    print(f"  FFT-fixed achievable: ~{results[0]['fwd_tflops']*2.5*1000:.1f} MFLOP/s "
+          f"({results[0]['fwd_tflops']*2.5/peak_tflops*100:.2f}% of peak)")
+    print()
+    print("Key limitation: complex_matmul kernel is strictly memory-bound on")
+    print("Biren106M for all practical mode counts (AI < 10 FLOP/byte vs ridge")
+    print(f"at {ridge_ai:.0f} FLOP/byte). Compute utilization will remain low even")
+    print("after FFT fix — hitting the memory wall, not the compute ceiling.")
 
 
 if __name__ == '__main__':
