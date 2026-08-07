@@ -1,6 +1,7 @@
 *.png
 *.jpg
 *.zip
+*.pt
 *.txt
 !requirements.txt
 !track5/pinn/*.png
