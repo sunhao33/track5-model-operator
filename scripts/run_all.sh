@@ -105,7 +105,7 @@ for hw in [64, 128]:
 # ------------------------------------------------------------------
 header "All Checks Passed"
 
-echo "  SpectralConv2d:  6/6 tests, einsum ref err = 1.16e-07"
+echo "  SpectralConv2d:  6/6 tests, einsum ref err = 1.15e-07"
 echo "  BIREN compat:    device detection + FFT fallback + SUPA kernel mapping"
 echo "  PINN inference:  L2 = 0.160%, pretrained weights OK"
 echo "  Auto-tune:       default + official config benchmarked"

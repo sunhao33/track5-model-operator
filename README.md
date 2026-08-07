@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/PyTorch-2.0+-ee4c2c?logo=pytorch&logoColor=white" alt="PyTorch">
   <img src="https://img.shields.io/badge/BIREN_GPU-Compatible-6c5ce7" alt="BIREN GPU">
   <img src="https://img.shields.io/badge/PINN_L2_Error-0.16%25-success" alt="PINN L2">
-  <img src="https://img.shields.io/badge/Spectral_Error-1.16e--07-success" alt="Spectral Error">
+  <img src="https://img.shields.io/badge/Spectral_Error-1.15e--07-success" alt="Spectral Error">
   <img src="https://img.shields.io/badge/Agent_Logs-10-success" alt="Agent Logs">
 </p>
 
@@ -24,7 +24,7 @@
 
 ### 🎯 核心亮点
 
-- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.16e-07**
+- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.15e-07**
 - **PINN 热传导:** SIREN-style sin 激活 + Adam + L-BFGS，相对 L2 误差 **0.160%**
 - **BIREN GPU 适配:** compat.py 自动检测环境 + FFT fallback，显存 < 80 MB
 - **Agent 协作:** 10 段交互日志，覆盖 6 种开发场景
@@ -158,7 +158,7 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
 | Metric | Target | Actual | Status |
 |--------|--------|--------|--------|
-| SpectralConv2d relative error | ≤ 1e-4 | **1.16e-07** (einsum ref) | ✅ |
+| SpectralConv2d relative error | ≤ 1e-4 | **1.15e-07** (einsum ref) | ✅ |
 | SpectralConv3d forward | — | Shape correct | ✅ |
 | Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
 | PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |

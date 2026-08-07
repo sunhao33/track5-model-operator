@@ -78,7 +78,7 @@ print(f'Inference OK, output shape: {T.shape}')
 | `torch.matmul (@)` | ✓ | ✗ (SDK RC SUDNN bug) | ld.lld 缺失, 广播乘替代 |
 | `supa.elementwise_mul` | — | ✓ | SupaComplexMatmul 映射 |
 | `supa.reduce_sum` | — | ✓ | SupaComplexMatmul 映射 |
-| `supa.fused_madd` | — | ✓ | SupaComplexMatmul 映射 |
+| `supa.elementwise_add` / `supa.elementwise_sub` | — | ✓ | 实虚部组合 (ac-bd, ad+bc) |
 | `supa.autograd.batched_hessian` | — | ✓ | SupaLaplacianKernel 映射 |
 | C++ torch.extension | — | ✓ | GCC 11.4.0 编译通过 |
 
@@ -109,7 +109,7 @@ torch_br + SUPA (BIREN GPU) / torch (CPU/CUDA fallback)
 | 对齐权重维度 | `.permute().unsqueeze()` | — (元数据操作, 零开销) |
 | 广播逐元素乘 | `xr.unsqueeze(1) * wr_t` | `supa.elementwise_mul(xr, wr)` |
 | 跨通道归约 | `.sum(dim=2)` | `supa.reduce_sum(tmp, dim=2)` |
-| 实虚组合 | `ac - bd`, `ad + bc` | `supa.fused_madd(ac, -1, bd)` |
+| 实虚组合 | `ac - bd`, `ad + bc` | `supa.elementwise_sub` / `supa.elementwise_add` |
 
 ### SupaLaplacianKernel — PINN 二阶导数
 
@@ -175,7 +175,7 @@ print(f"PINN memory: {mem['total']:.1f} MB")
 
 在 BIREN GPU 上完成以下验证:
 
-- [ ] `test_spectral.py` 全部 5 项测试通过
+- [ ] `test_spectral.py` 全部 6 项测试通过
 - [ ] PINN 模型加载并完成单次前向推理
 - [ ] 输出数值与 CPU baseline 对比误差 < 1e-3
 - [ ] 显存占用在限额以内

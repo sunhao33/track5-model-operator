@@ -5,7 +5,7 @@
 - **赛事：** 书生国智科探挑战赛
 - **赛道：** 赛道五 - 壁仞飞翔杯·模型与算子
 - **题目：** 必选题 - Spectral Convolution 算子开发
-- **日期：** 2026年7月
+- **日期：** 2026年8月
 
 ---
 
@@ -80,7 +80,7 @@ out_imag = ad + bc
 |------|-------------|-----------|
 | 实/虚部逐元素乘 | `xr.unsqueeze(1) * wr_t` | SUPA element-wise mul |
 | 跨通道求和 | `.sum(dim=2)` | SUPA reduce_sum |
-| 实虚组合 | `ac - bd`, `ad + bc` | SUPA fused multiply-add |
+| 实虚组合 | `ac - bd`, `ad + bc` | SUPA elementwise_sub / elementwise_add |
 | FFT/IFFT | `torch.fft.rfft2/irfft2` | SUPA FFT library |
 
 ### 2.3 权重存储
@@ -122,7 +122,7 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00  # 完全一致
 // 核心 broadcast mul + reduce_sum (C++/ATen):
 auto wr_t = w_real.permute({1, 0, 2, 3}).unsqueeze(0);
 auto ac = (x_real.unsqueeze(1) * wr_t).sum(2);   // → SUPA elementwise_mul + reduce_sum
-auto out_real = ac - bd;                            // → SUPA fused_madd
+auto out_real = ac - bd;                            // → SUPA elementwise_sub
 ```
 
 ---
@@ -138,7 +138,7 @@ auto out_real = ac - bd;                            // → SUPA fused_madd
 
 ### 3.2 精度测试
 
-与手动 einsum 频域计算对比，相对误差 = **0.000000e+00**（完全一致），远小于 1e-4 要求。
+与手动 einsum 频域计算对比，相对误差 = **1.15e-07**（与 einsum 交叉验证），远小于 1e-4 要求。
 
 ### 3.3 梯度测试
 
@@ -146,7 +146,7 @@ auto out_real = ac - bd;                            // → SUPA fused_madd
 - w_real.grad norm: 265.9012
 - w_imag.grad norm: 0.0000（loss = y.sum() 的梯度经 IRFFT 反变换后，频域梯度仅 DC 分量非零；RFFT 的 Hermitian 对称性保证 DC 处虚部恒为零，故 w_imag 梯度为零，属 FNO 正常现象，不影响训练）
 
-梯度正确回传到输入和权重参数。使用 `torch.autograd.gradcheck`（float64, eps=1e-6, atol=1e-4）验证反向传播数值精度通过。同时以 `torch.einsum` 作为独立参考实现交叉验证前向相对误差 1.16e-07。
+梯度正确回传到输入和权重参数。使用 `torch.autograd.gradcheck`（float64, eps=1e-6, atol=1e-4）验证反向传播数值精度通过。同时以 `torch.einsum` 作为独立参考实现交叉验证前向相对误差 1.15e-07。
 
 ---
 
@@ -158,9 +158,9 @@ auto out_real = ac - bd;                            // → SUPA fused_madd
 
 | 分辨率 | Forward (ms) | Backward (ms) | 内存 (MB) |
 |--------|-------------|---------------|-----------|
-| 64×64  | 1.32        | 3.24          | 3.0       |
-| 128×128| 3.35        | 2.45          | 12.0      |
-| 256×256| 9.25        | 7.56          | 48.0      |
+| 64×64  | 1.04        | 1.39          | 3.0       |
+| 128×128| 2.26        | 1.95          | 12.0      |
+| 256×256| 8.37        | 6.39          | 48.0      |
 
 ### 4.2 BIREN GPU 核心 Kernel 性能 (Biren106M)
 
@@ -186,10 +186,10 @@ auto out_real = ac - bd;                            // → SUPA fused_madd
 
 | 评分项 | 占比 | 完成情况 |
 |--------|------|----------|
-| 正确性 | 35% | 相对误差 1.16e-07 (einsum交叉验证), gradcheck 通过 |
+| 正确性 | 35% | 相对误差 1.15e-07 (einsum交叉验证), gradcheck 通过 |
 | 性能 | 25% | BIREN kernel-only 2.15×, 端到端 1.1-1.5× (FFT瓶颈), SDK修复后预期5-10× |
 | 代码质量 | 10% | torch.autograd.Function + torch.extension (BIREN 环境编译通过) |
-| Agent 开发 | 15% | 6 段交互日志，6 种场景 |
+| Agent 开发 | 15% | 10 段交互日志，6 种场景 |
 | 扩展能力 | 15% | 2D + 3D 版本，BIREN 硬件验证，完整 SUPA 映射 |
 
 ---

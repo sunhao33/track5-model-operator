@@ -146,7 +146,7 @@ class ComplexMatmul2dFunction(torch.autograd.Function):
 
 | Metric | Target | Actual | Status |
 |--------|--------|--------|--------|
-| SpectralConv2d relative error | ≤ 1e-4 | **1.16e-07** (einsum ref) | ✅ |
+| SpectralConv2d relative error | ≤ 1e-4 | **1.15e-07** (einsum ref) | ✅ |
 | SpectralConv3d forward | — | Shape correct | ✅ |
 | Gradient backprop | — | gradcheck passed (atol=1e-4) | ✅ |
 | PINN relative L2 error | ≤ 1% | **0.160%** | ✅ |
