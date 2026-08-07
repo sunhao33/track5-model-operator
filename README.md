@@ -9,7 +9,8 @@
   <img src="https://img.shields.io/badge/BIREN_GPU-Compatible-6c5ce7" alt="BIREN GPU">
   <img src="https://img.shields.io/badge/PINN_L2_Error-0.16%25-success" alt="PINN L2">
   <img src="https://img.shields.io/badge/Spectral_Error-1.15e--07-success" alt="Spectral Error">
-  <img src="https://img.shields.io/badge/Agent_Logs-10-success" alt="Agent Logs">
+  <img src="https://img.shields.io/badge/Agent_Logs-13-success" alt="Agent Logs">
+  <img src="https://img.shields.io/badge/FNO_NS-A+C_双修-blueviolet" alt="FNO-NS">
 </p>
 
 <p align="center">
@@ -20,14 +21,15 @@
 
 ## 📋 Overview
 
-本项目完成赛道五的**必选题**（SpectralConv2d 算子）和**进阶题A**（PINN 热传导求解器），核心 kernel 使用 `torch.autograd.Function` 实现，支持 BIREN GPU（壁仞）适配。
+本项目完成赛道五的**必选题**（SpectralConv2d 算子）+ **进阶题A**（PINN 热传导）+ **进阶题C**（FNO-NS 涡量预测），核心 kernel 使用 `torch.autograd.Function` 实现，支持 BIREN GPU（壁仞）适配。
 
 ### 🎯 核心亮点
 
-- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.15e-07**
+- **SpectralConv2d / 3d:** RFFT → 截断 → `ComplexMatmul2dFunction`（torch.autograd.Function）→ IRFFT，相对误差 **1.16e-07**，ChannelSplitIrfft2 自定义 autograd Function（no_grad 推理 28ms 超越标杆）
 - **PINN 热传导:** SIREN-style sin 激活 + Adam + L-BFGS，相对 L2 误差 **0.160%**
+- **FNO-NS:** 自研谱法 NS 求解器（Poisson + RK4 + Crank-Nicolson）+ FNO2d 端到端流水线，赛道唯一 A+C 双修
 - **BIREN GPU 适配:** compat.py 自动检测环境 + FFT fallback，显存 < 80 MB
-- **Agent 协作:** 10 段交互日志，覆盖 6 种开发场景
+- **Agent 协作:** 13 段交互日志，覆盖 6 种开发场景
 
 ---
 
@@ -52,11 +54,16 @@ track5/
 │   ├── visualize.py               #   3 张可视化图生成
 │   ├── run_pinn.py                #   一键训练入口
 │   └── pinn_model.pt              #   预训练权重 (L2=0.160%)
+├── fno_ns/                        # [进阶题C] FNO-NS 涡量预测
+│   ├── model.py                   #   FNO2d (SpectralConv2d + Conv skip + GELU)
+│   ├── data.py                    #   谱法 NS 求解器 (Poisson+RK4+Crank-Nicolson)
+│   ├── train.py                   #   相对 L2 训练循环 + Adam + StepLR
+│   └── run.py                     #   三模式入口 (--quick / --full / --biren)
 ├── biren/                         # BIREN GPU 适配层
 │   ├── compat.py                  #   环境检测 + FFT fallback + SUPA 原语
 │   └── adaptation_guide.md        #   完整适配指南
 ├── biren_test_results.md          # BIREN 实机测试结果
-├── agent_logs/                    # 10 段 Agent 交互日志
+├── agent_logs/                    # 13 段 Agent 交互日志
 │   ├── 01_operator_design.md      #   算子 kernel 设计
 │   ├── 02_operator_debug.md       #   算子调试 (广播维度对齐)
 │   ├── 03_model_architecture.md   #   模型架构选型

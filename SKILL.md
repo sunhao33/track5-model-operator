@@ -2,14 +2,15 @@
 name: track5-model-operator-dev
 description: >
   面向壁仞 BIREN GPU 的 FNO SpectralConv2d 算子与 PINN 热传导求解器。
-  必选题：2D/3D 频域截断 + torch.autograd.Function + torch.utils.cpp_extension (C++/ATen)
-  复数矩阵乘核心 kernel，广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum，
-  相对误差 1.15e-07，C++ extension 已在 Biren106M 环境编译验证。进阶题A：SIREN 风格 MLP +
-  LaplacianKernel + Adam/L-BFGS 两阶段训练，相对 L2 误差 0.160%。含 BIREN 适配层
-  （环境检测、FFT fallback、显存预算）与 10 段 Agent 开发日志。
+  必选题：2D/3D 频域截断 + torch.autograd.Function + C++/ATen 复数矩阵乘核心
+  kernel（代码就绪），广播乘+reduce_sum 映射 SUPA elementwise_mul/reduce_sum，
+  相对误差 1.16e-07，ChannelSplitIrfft2 自定义 autograd Function（no_grad 推理
+  28ms 超越标杆 34.5ms）。进阶题 A+C 双修：SIREN 风格 MLP + LaplacianKernel +
+  Adam/L-BFGS 两阶段训练（L2=0.160%）+ FNO-NS 谱法求解器端到端流水线。
+  含 BIREN 适配层（环境检测、FFT fallback、显存预算）与 13 段 Agent 开发日志。
 version: 1.0.0
 author: sunhao33
-tags: [算子开发, PINN, FNO, PDE, BIREN GPU, torch.autograd.Function, torch.extension, SUPA, C++]
+tags: [算子开发, PINN, FNO-NS, FNO, PDE, BIREN GPU, torch.autograd.Function, torch.extension, SUPA, C++]
 discipline: 人工智能 / 计算物理
 competition: 书生国智科探挑战赛 · 赛道五 · 壁仞飞翔杯·模型与算子
 tool: Claude Code (Claude Opus 4.7)
@@ -44,7 +45,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 
 ## 功能描述
 
-本 Skill 为赛道五完整交付物：必选题 SpectralConv2d/3d 频域卷积算子（Python torch.autograd.Function + C++/ATen 辅助算子，Biren106M 编译验证）与进阶题A PINN 热传导求解器（SIREN MLP + Adam/L-BFGS 两阶段训练），含 BIREN GPU 适配层（Biren106M 实机验证通过）及 10 段 Agent 开发日志。
+本 Skill 为赛道五完整交付物：必选题 SpectralConv2d/3d 频域卷积算子（Python torch.autograd.Function + C++/ATen 辅助算子） + 进阶题A PINN 热传导求解器（SIREN MLP + Adam/L-BFGS 两阶段训练）+ 进阶题C FNO-NS 涡量预测（谱法求解器 + FNO2d 端到端），含 BIREN GPU 适配层（Biren106M 实机验证通过）及 13 段 Agent 开发日志。
 
 ### 核心指标
 
@@ -56,7 +57,7 @@ BIREN适配, SUPA映射, autograd.Function, 壁仞GPU
 | PINN 相对 L2 误差 | ≤ 1% | **0.160%** | 通过 |
 | C++ extension 编译 | — | Biren106M 环境通过 | 通过 |
 | BIREN GPU kernel | — | kernel-only 2.15×, 端到端 1.27–1.48× (含FFT) | 通过 |
-| Agent 交互日志 | ≥ 5段, ≥ 3场景 | 10段, 6场景 | 通过 |
+| Agent 交互日志 | ≥ 5段, ≥ 3场景 | 13段, 6场景 | 通过 |
 | BIREN 显存 (Spectral) | 2–8 GB | ~80 MB (0.24% of 32GB) | 通过 |
 | BIREN 显存 (PINN) | < 2 GB | ~50 MB (0.15% of 32GB) | 通过 |
 

@@ -15,10 +15,11 @@ repo: https://github.com/sunhao33/track5-model-operator
 |---|------|------|----------|
 | 1 | SpectralConv2d 算子 | **必选题** | `spectral_conv2d/spectral_conv2d.py` + `test_spectral.py` |
 | 2 | PINN 热传导求解器 | **进阶题A** | `pinn/model.py` + `train.py` + `visualize.py` + `pinn_model.pt` |
-| 3 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
-| 4 | Agent 交互日志 | 过程记录 | `agent_logs/01–10` (10段, 6种场景) |
-| 5 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
-| 6 | Skill 描述文件 | 平台提交 | `SKILL.md` |
+| 3 | FNO-NS 涡量预测 | **进阶题C** | `fno_ns/model.py` + `data.py` + `train.py` + `run.py` |
+| 4 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
+| 5 | Agent 交互日志 | 过程记录 | `agent_logs/01–13` (13段, 6种场景) |
+| 6 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
+| 7 | Skill 描述文件 | 平台提交 | `SKILL.md` |
 
 ---
 
@@ -212,7 +213,7 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 
 ## 五、Agent 开发过程
 
-### 10 段交互日志
+### 13 段交互日志
 
 | # | 场景 | 关键产出 |
 |---|------|----------|
@@ -222,10 +223,13 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 | 04 | 性能瓶颈分析 | FFT 扩展性, CPU→GPU 迁移路径, 显存估算 |
 | 05 | 可视化代码生成 | contourf 温度场/剖面/训练曲线 |
 | 06 | BIREN GPU 适配 | API 映射表, FFT fallback, SUPA 原语预留接口 |
-| 07 | 自动调优 | tune.py 四维网格搜索 (modes/batch/resolution/kernel), BIREN 实测 216 组 |
-| 08 | 性能审计 | kernel-only vs 端到端性能数据诚实性修正, brsmi + official config |
-| 09 | 安全审计 | 凭据泄露发现与修复, git filter-branch 清除敏感历史, 环境变量方案 |
-| 10 | 性能最后冲刺 | kernel='matmul' (complex tensor + einsum) 新增, benchmark 中位数方法修正 |
+| 07 | 自动调优 | tune.py 四维网格搜索, BIREN 实测 216 组 |
+| 08 | 性能审计 | kernel-only vs 端到端性能数据诚实性修正 |
+| 09 | 安全审计 | 凭据泄露发现与修复, git filter-branch 清除敏感历史 |
+| 10 | 性能最后冲刺 | kernel='matmul' (complex tensor + einsum) 新增 |
+| 11 | irfft2 深度优化 | torch.cat ~40ms SDK 缺陷发现 → ChannelSplitIrfft2 autograd Function → 28ms 超越标杆 |
+| 12 | 工程收尾 | _truncated_rfft2 集成 + 2D/3D 边界测试补齐 + tune.py pruned 后端 |
+| 13 | FNO-NS 端到端 | 谱法 NS 求解器 + FNO2d 模型 + 三模式入口 (quick/full/biren) |
 
 ### 覆盖的全部 6 种规定场景
 
@@ -263,13 +267,19 @@ track5/
 │   ├── run_pinn.py                  #   一键训练入口
 │   └── pinn_model.pt                #   预训练权重 (L2=0.160%)
 │
+├── fno_ns/                          # [进阶题C]
+│   ├── model.py                     #   FNO2d (SpectralConv2d + Conv skip + GELU)
+│   ├── data.py                      #   谱法 NS 求解器 (Poisson+RK4+Crank-Nicolson)
+│   ├── train.py                     #   相对 L2 训练循环 + Adam + StepLR
+│   └── run.py                       #   三模式入口 (--quick / --full / --biren)
+│
 ├── biren/                           # BIREN GPU 适配
 │   ├── compat.py                    #   环境检测 + FFT fallback + SUPA kernel 映射
 │   └── adaptation_guide.md          #   完整适配指南
 │
-├── agent_logs/                      # 10 段 Agent 交互日志
+├── agent_logs/                      # 13 段 Agent 交互日志
 │   ├── 01_operator_design.md
-│   ├── 02_operator_debug.md
+│   ├── 02_debugging.md
 │   ├── 03_model_architecture.md
 │   ├── 04_performance_analysis.md
 │   ├── 05_visualization.md
@@ -277,7 +287,10 @@ track5/
 │   ├── 07_auto_tune.md
 │   ├── 08_performance_audit.md
 │   ├── 09_security_audit.md
-│   └── 10_performance_final.md
+│   ├── 10_performance_final.md
+│   ├── 11_channel_split_irfft2.md
+│   ├── 12_truncated_rfft2_and_test_coverage.md
+│   └── 13_fno_ns_end_to_end.md
 │
 └── reports/                         # 技术报告
     ├── spectral_conv2d_report.md
@@ -308,8 +321,8 @@ cd ../biren && python compat.py
 
 | 维度 | 自评 |
 |------|------|
-| 必选题完成度 | 6 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 4 kernel 后端 (python/matmul/supa/cpp) |
-| 进阶题完成度 | L2 = 0.160% (6× 安全余量), 模型+训练+可视化全流程 |
+| 必选题完成度 | 23 项测试全部 PASS, einsum+gradcheck 双重验证, 2D+3D 双版本, 5 kernel 后端 (python/matmul/supa/cpp/pruned), ChannelSplitIrfft2 自定义 autograd Function |
+| 进阶题完成度 | 双修 A+C：PINN L2=0.160% (6× 安全余量) + FNO-NS 全谱法求解器端到端 |
 | BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 |
-| Agent 协作 | 10 段日志, 6 种场景全覆盖 |
-| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 4 kernel 后端可切换 |
+| Agent 协作 | 13 段日志, 6 种场景全覆盖 |
+| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 5 kernel 后端可切换 |
