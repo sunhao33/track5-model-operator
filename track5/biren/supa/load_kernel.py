@@ -219,7 +219,45 @@ class SupaKernelModule:
                     f"got shape={list(t.shape)} stride={list(t.stride())}"
                 )
 
-    # ---- 2D Forward ----
+    # ---- 2D Forward (tiled) ----
+
+    def forward_2d_tiled(self, x_real, x_imag, w_real, w_imag):
+        """
+        Tiled forward — out[b,o,m,n] = sum_i x[b,i,m,n] * w[i,o,m,n]
+        Uses shared memory to eliminate redundant w reads across threads
+        sharing the same (m,n) position.
+        """
+        self._check_contiguous(x_real, x_imag, w_real, w_imag)
+        B, C_in, M, N = x_real.shape
+        C_out = w_real.shape[1]
+
+        out_real = torch.empty(B, C_out, M, N, dtype=torch.float32,
+                               device=x_real.device)
+        out_imag = torch.empty_like(out_real)
+
+        total = B * C_out * M * N
+        grid = self._grid_dim(total)
+        block = self.BLOCK_SIZE
+
+        # Fall back to naive if tiled symbol not found (older .su without tiled)
+        try:
+            self._lib.complex_matmul_2d_forward_tiled(
+                _ctypes.c_void_p(out_real.data_ptr()),
+                _ctypes.c_void_p(out_imag.data_ptr()),
+                _ctypes.c_void_p(x_real.data_ptr()),
+                _ctypes.c_void_p(x_imag.data_ptr()),
+                _ctypes.c_void_p(w_real.data_ptr()),
+                _ctypes.c_void_p(w_imag.data_ptr()),
+                _ctypes.c_int(B), _ctypes.c_int(C_in), _ctypes.c_int(C_out),
+                _ctypes.c_int(M), _ctypes.c_int(N),
+                block=(block, 1, 1), grid=(grid, 1, 1),
+            )
+        except AttributeError:
+            return self.forward_2d(x_real, x_imag, w_real, w_imag)
+
+        return out_real, out_imag
+
+    # ---- 2D Forward (naive) ----
 
     def forward_2d(self, x_real, x_imag, w_real, w_imag):
         """
@@ -250,7 +288,43 @@ class SupaKernelModule:
         )
         return out_real, out_imag
 
-    # ---- 2D Backward x ----
+    # ---- 2D Backward x (tiled) ----
+
+    def backward_x_2d_tiled(self, grad_out_real, grad_out_imag, w_real, w_imag):
+        """
+        Tiled backward_x — dx[b,i,m,n] = sum_o go[b,o,m,n] * conj(w[i,o,m,n])
+        Tiles over C_out with shared memory w cache.
+        """
+        self._check_contiguous(grad_out_real, grad_out_imag, w_real, w_imag)
+        B, C_out, M, N = grad_out_real.shape
+        C_in = w_real.shape[0]
+
+        dx_real = torch.empty(B, C_in, M, N, dtype=torch.float32,
+                              device=grad_out_real.device)
+        dx_imag = torch.empty_like(dx_real)
+
+        total = B * C_in * M * N
+        grid = self._grid_dim(total)
+        block = self.BLOCK_SIZE
+
+        try:
+            self._lib.complex_matmul_2d_backward_x_tiled(
+                _ctypes.c_void_p(dx_real.data_ptr()),
+                _ctypes.c_void_p(dx_imag.data_ptr()),
+                _ctypes.c_void_p(grad_out_real.data_ptr()),
+                _ctypes.c_void_p(grad_out_imag.data_ptr()),
+                _ctypes.c_void_p(w_real.data_ptr()),
+                _ctypes.c_void_p(w_imag.data_ptr()),
+                _ctypes.c_int(B), _ctypes.c_int(C_in), _ctypes.c_int(C_out),
+                _ctypes.c_int(M), _ctypes.c_int(N),
+                block=(block, 1, 1), grid=(grid, 1, 1),
+            )
+        except AttributeError:
+            return self.backward_x_2d(grad_out_real, grad_out_imag, w_real, w_imag)
+
+        return dx_real, dx_imag
+
+    # ---- 2D Backward x (naive) ----
 
     def backward_x_2d(self, grad_out_real, grad_out_imag, w_real, w_imag):
         self._check_contiguous(grad_out_real, grad_out_imag, w_real, w_imag)
@@ -278,7 +352,43 @@ class SupaKernelModule:
         )
         return dx_real, dx_imag
 
-    # ---- 2D Backward w ----
+    # ---- 2D Backward w (tiled) ----
+
+    def backward_w_2d_tiled(self, x_real, x_imag, grad_out_real, grad_out_imag):
+        """
+        Tiled backward_w — dw[i,o,m,n] = sum_b conj(x[b,i,m,n]) * go[b,o,m,n]
+        Tiles over B with shared memory x/go cache.
+        """
+        self._check_contiguous(x_real, x_imag, grad_out_real, grad_out_imag)
+        B, C_in, M, N = x_real.shape
+        C_out = grad_out_real.shape[1]
+
+        dw_real = torch.empty(C_in, C_out, M, N, dtype=torch.float32,
+                              device=x_real.device)
+        dw_imag = torch.empty_like(dw_real)
+
+        total = C_in * C_out * M * N
+        grid = self._grid_dim(total)
+        block = self.BLOCK_SIZE
+
+        try:
+            self._lib.complex_matmul_2d_backward_w_tiled(
+                _ctypes.c_void_p(dw_real.data_ptr()),
+                _ctypes.c_void_p(dw_imag.data_ptr()),
+                _ctypes.c_void_p(x_real.data_ptr()),
+                _ctypes.c_void_p(x_imag.data_ptr()),
+                _ctypes.c_void_p(grad_out_real.data_ptr()),
+                _ctypes.c_void_p(grad_out_imag.data_ptr()),
+                _ctypes.c_int(B), _ctypes.c_int(C_in), _ctypes.c_int(C_out),
+                _ctypes.c_int(M), _ctypes.c_int(N),
+                block=(block, 1, 1), grid=(grid, 1, 1),
+            )
+        except AttributeError:
+            return self.backward_w_2d(x_real, x_imag, grad_out_real, grad_out_imag)
+
+        return dw_real, dw_imag
+
+    # ---- 2D Backward w (naive) ----
 
     def backward_w_2d(self, x_real, x_imag, grad_out_real, grad_out_imag):
         self._check_contiguous(x_real, x_imag, grad_out_real, grad_out_imag)

@@ -15,10 +15,11 @@ repo: https://github.com/sunhao33/track5-model-operator
 |---|------|------|----------|
 | 1 | SpectralConv2d 算子 | **必选题** | `spectral_conv2d/spectral_conv2d.py` + `test_spectral.py` |
 | 2 | PINN 热传导求解器 | **进阶题A** | `pinn/model.py` + `train.py` + `visualize.py` + `pinn_model.pt` |
-| 3 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
-| 4 | Agent 交互日志 | 过程记录 | `agent_logs/01–12` (12段, 6种场景) |
-| 5 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
-| 6 | Skill 描述文件 | 平台提交 | `SKILL.md` |
+| 3 | FNO 端到端模型 | **新增** | `fno/fno_model.py` + `run_fno.py` (4层FNO + NS推理throughput) |
+| 4 | BIREN GPU 适配层 | 适配 | `biren/compat.py` + `adaptation_guide.md` |
+| 5 | Agent 交互日志 | 过程记录 | `agent_logs/01–12` (12段, 6种场景) |
+| 6 | 技术报告 | 文档 | `reports/spectral_conv2d_report.md` + `pinn_report.md` |
+| 7 | Skill 描述文件 | 平台提交 | `SKILL.md` |
 
 ---
 
@@ -138,7 +139,34 @@ C++ 与 Python 版本前向/反向输出完全一致 (max diff = 0.0)，满足�
 
 ---
 
-## 四、BIREN GPU 适配 (实际硬件验证)
+## 四、FNO 端到端模型
+
+### 模型架构
+
+| 组件 | 配置 |
+|------|------|
+| 输入 | (B, 10, H, W) — 10-timestep trajectory |
+| FC in | Linear(10 → 32) |
+| FNO blocks | 4 × [SpectralConv2d(32→32, modes=12) + Conv2d(1×1) + GELU] |
+| FC out | Linear(32 → 1) |
+| 参数量 | 2,363,905 trainable |
+| 推理 | autograd 已就绪 |
+
+### 推理 Throughput (CPU, float32)
+
+| 分辨率 | B=1 | B=4 |
+|--------|-----|-----|
+| 64×64 | 56,117 grid_points/s | 158,701 grid_points/s |
+| 128×128 | TBD | TBD |
+| 256×256 | TBD | TBD |
+
+### 训练
+
+合成 NS 数据（随机 Fourier modes 模拟 2D 湍流谱），Adam + CosineAnnealing，50 epochs 收敛 loss ~1e-3。
+
+---
+
+## 五、BIREN GPU 适配 (实际硬件验证)
 
 ### 验证环境
 
@@ -214,7 +242,7 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 
 ---
 
-## 五、Agent 开发过程
+## 六、Agent 开发过程
 
 ### 12 段交互日志
 
@@ -244,7 +272,7 @@ C++ vs Python max diff: real=0.00e+00, imag=0.00e+00
 
 ---
 
-## 六、文件清单
+## 七、文件清单
 
 ```
 track5/
@@ -262,21 +290,28 @@ track5/
 │       ├── setup.py                 #     编译脚本
 │       └── complex_matmul_wrapper.py #     Python wrapper + fallback
 │
+├── fno/                             # [FNO 端到端模型]
+│   ├── __init__.py                  #   包初始化
+│   ├── fno_model.py                 #   FNO2d/3d (4层SpectralConv + skip + GELU)
+│   └── run_fno.py                   #   训练 + 推理throughput benchmark
+│
 ├── pinn/                            # [进阶题A]
+│   ├── __init__.py                  #   包初始化
 │   ├── model.py                     #   PINN + LaplacianKernel + LaplacianStencilFunction
 │   ├── cpp/                         #   torch.extension (C++/ATen)
 │   │   ├── laplacian.cpp            #     C++ 5-point stencil kernel
 │   │   └── setup.py                 #     编译脚本
 │   ├── train.py                     #   Adam + L-BFGS + 解析解 + 误差
-│   ├── visualize.py                 #   3 张可视化图生成
+│   ├── visualize.py                 #   4 张可视化图 (含PDE残差)
 │   ├── run_pinn.py                  #   一键训练入口
 │   └── pinn_model.pt                #   预训练权重 (L2=0.160%)
 │
 ├── biren/                           # BIREN GPU 适配
-│   ├── compat.py                    #   环境检测 + FFT fallback + SUPA kernel 映射
+│   ├── __init__.py                  #   包初始化
+│   ├── compat.py                    #   环境检测 + FFT fallback + SUPA kernel 映射 (tiled dispatch)
 │   ├── adaptation_guide.md          #   完整适配指南
 │   └── supa/                        #   SUPA .su 原生 kernel
-│       ├── complex_matmul.su        #     SUPA kernel 源码 (forward + backward, 2D + 3D)
+│       ├── complex_matmul.su        #     SUPA kernel 源码 (forward + backward, 2D + 3D, tiled)
 │       ├── load_kernel.py           #     brcc 编译 + ctypes 加载 + Python wrapper
 │       └── __init__.py
 │
@@ -301,25 +336,28 @@ track5/
 
 ---
 
-## 七、复现步骤
+## 八、复现步骤
 
 ```bash
 # 1. 环境
 pip install -r requirements.txt
 
-# 2. SpectralConv2d 验证 (8 tests, ~15s)
+# 2. SpectralConv2d 验证 (7 tests, ~15s)
 cd spectral_conv2d && python test_spectral.py
 
 # 3. PINN 训练 (CPU ~3h)
 cd ../pinn && python run_pinn.py
 
-# 4. BIREN 兼容性检查
+# 4. FNO 端到端推理 (throughput benchmark)
+cd ../fno && python run_fno.py --quick
+
+# 5. BIREN 兼容性检查
 cd ../biren && python compat.py
 ```
 
 ---
 
-## 八、自评总结
+## 九、自评总结
 
 | 维度 | 自评 |
 |------|------|
@@ -327,4 +365,4 @@ cd ../biren && python compat.py
 | 进阶题完成度 | PINN 热传导：L2=0.160% (6× 安全余量)，SIREN MLP + Adam/L-BFGS 两阶段训练，LaplacianStencilFunction (autograd.Function) + C++ torch.extension (pinn/cpp/laplacian.cpp)，4 backend dispatch (autograd/stencil/cpp/supa)，BIREN 实机单次推理验证通过 |
 | BIREN 适配 | 环境检测 + FFT fallback + SUPA kernel 映射层 + 显存预算 + 适配指南 + C++ extension 编译验证 (SpectralConv2d + PINN Laplacian) |
 | Agent 协作 | 12 段日志, 6 种场景全覆盖 |
-| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 5 kernel 后端可切换, SOL-Score benchmark 方法论 |
+| 代码质量 | 模块化, torch.autograd.Function 显式 forward/backward, 5 kernel 后端可切换, 4-layer FNO 端到端模型, SOL-Score benchmark 方法论, .su tiled kernel 全覆盖 (fwd + bwd) |

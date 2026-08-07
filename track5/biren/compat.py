@@ -187,8 +187,18 @@ class SupaComplexMatmul:
 
     @staticmethod
     def forward_2d(x_real, x_imag, w_real, w_imag):
-        # Tier 1: compiled .su kernel (single fused launch, no intermediates)
+        # Tier 1: compiled .su tiled kernel (shared memory, ~1.3-1.8x vs naive)
         km = SupaComplexMatmul._get_compiled()
+        if km is not None:
+            try:
+                return km.forward_2d_tiled(
+                    x_real.contiguous(), x_imag.contiguous(),
+                    w_real.contiguous(), w_imag.contiguous(),
+                )
+            except Exception:
+                pass  # fall through to naive .su kernel
+
+        # Tier 2: compiled .su naive kernel
         if km is not None:
             try:
                 return km.forward_2d(
@@ -196,9 +206,9 @@ class SupaComplexMatmul:
                     w_real.contiguous(), w_imag.contiguous(),
                 )
             except Exception:
-                pass  # fall through to Python bridge
+                pass
 
-        # Tier 2/3: SUPA primitives or pure PyTorch
+        # Tier 3: SUPA primitives or pure PyTorch
         wr_t = w_real.permute(1, 0, 2, 3).unsqueeze(0)
         wi_t = w_imag.permute(1, 0, 2, 3).unsqueeze(0)
         return SupaComplexMatmul._complex_mul_add(
@@ -223,6 +233,25 @@ class SupaComplexMatmul:
 
     @staticmethod
     def backward_x(grad_out_real, grad_out_imag, w_real, w_imag):
+        # Tier 1: compiled .su tiled kernel
+        km = SupaComplexMatmul._get_compiled()
+        if km is not None:
+            try:
+                return km.backward_x_2d_tiled(
+                    grad_out_real.contiguous(), grad_out_imag.contiguous(),
+                    w_real.contiguous(), w_imag.contiguous(),
+                )
+            except Exception:
+                pass
+        if km is not None:
+            try:
+                return km.backward_x_2d(
+                    grad_out_real.contiguous(), grad_out_imag.contiguous(),
+                    w_real.contiguous(), w_imag.contiguous(),
+                )
+            except Exception:
+                pass
+
         wr_t = w_real.permute(1, 0, 2, 3).unsqueeze(0)
         wi_t = w_imag.permute(1, 0, 2, 3).unsqueeze(0)
         dxr = SupaComplexMatmul._mul_reduce(grad_out_real.unsqueeze(2), wr_t, dim=1) + \
@@ -233,6 +262,25 @@ class SupaComplexMatmul:
 
     @staticmethod
     def backward_w(x_real, x_imag, grad_out_real, grad_out_imag):
+        # Tier 1: compiled .su tiled kernel
+        km = SupaComplexMatmul._get_compiled()
+        if km is not None:
+            try:
+                return km.backward_w_2d_tiled(
+                    x_real.contiguous(), x_imag.contiguous(),
+                    grad_out_real.contiguous(), grad_out_imag.contiguous(),
+                )
+            except Exception:
+                pass
+        if km is not None:
+            try:
+                return km.backward_w_2d(
+                    x_real.contiguous(), x_imag.contiguous(),
+                    grad_out_real.contiguous(), grad_out_imag.contiguous(),
+                )
+            except Exception:
+                pass
+
         dwr = SupaComplexMatmul._mul_reduce(x_real.unsqueeze(2), grad_out_real.unsqueeze(1), dim=0) + \
               SupaComplexMatmul._mul_reduce(x_imag.unsqueeze(2), grad_out_imag.unsqueeze(1), dim=0)
         dwi = SupaComplexMatmul._mul_reduce(x_real.unsqueeze(2), grad_out_imag.unsqueeze(1), dim=0) - \

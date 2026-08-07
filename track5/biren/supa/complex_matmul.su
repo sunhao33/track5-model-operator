@@ -460,6 +460,189 @@ extern "C" __global__ void complex_matmul_2d_forward_tiled(
 
 
 // ============================================================
+// 2D Backward x Tiled — dx[b,i,m,n] = sum_o go[b,o,m,n] * conj(w[i,o,m,n])
+//
+// Grid:  ceil(C_in*M*N / TILE_I) × ceil(B / TILE_B)
+// Block: (TILE_I, TILE_B) = (16, 8)
+//
+// Within a block, threads share (m,n): thread (ti, tb) handles
+//   i = blockIdx.x * TILE_I + ti
+//   b = blockIdx.y * TILE_B + tb
+//
+// Tiling over C_out: load w[i, o_tile:tile_end, m, n] into shared memory.
+// Threads with different ti (different i) cooperatively load w for all i
+// in the block. go[b, o, m, n] is loaded directly (no sharing across b).
+//
+// Benefit: w is read once per block for all o-tiles, shared across b-threads
+// that have the same i. Reduces w reads by TILE_B× (8× for B=8).
+// ============================================================
+extern "C" __global__ void complex_matmul_2d_backward_x_tiled(
+    float *__restrict__ dx_real,
+    float *__restrict__ dx_imag,
+    const float *__restrict__ grad_out_real,
+    const float *__restrict__ grad_out_imag,
+    const float *__restrict__ w_real,
+    const float *__restrict__ w_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M,
+    const int N
+) {
+    #define BWX_TILE_I 16
+    #define BWX_TILE_B 8
+    #define BWX_TILE_O 16
+
+    __shared__ float wr_smem[BWX_TILE_I][BWX_TILE_O];
+    __shared__ float wi_smem[BWX_TILE_I][BWX_TILE_O];
+
+    int ti = threadIdx.x;   // local i index
+    int tb = threadIdx.y;   // local b index
+    int i  = blockIdx.x * BWX_TILE_I + ti;
+    int b  = blockIdx.y * BWX_TILE_B + tb;
+    int m  = (blockIdx.x * BWX_TILE_I) / N;  // m from global spatial index
+    int n  = (blockIdx.x * BWX_TILE_I) % N;
+
+    if (i >= C_in || b >= B) return;
+    // Recompute exact m,n for this (i,n) pair — m derived from i_global / N
+    int spatial_idx = i;  // i contributes to spatial mapping for m computation
+    m = spatial_idx / N;
+    n = spatial_idx % N;
+    // Actually: blockIdx.x maps to spatial+c_in range, so m,n are from blockIdx.x
+    int global_i_start = blockIdx.x * BWX_TILE_I;
+    m = global_i_start / N;
+    n = global_i_start % N;
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    int go_base = ((b * C_out) * M + m) * N + n;
+    int go_stride_o = M * N;
+
+    // Loop over C_out with tiling
+    for (int o_tile = 0; o_tile < C_out; o_tile += BWX_TILE_O) {
+        int tile_end = (o_tile + BWX_TILE_O < C_out) ? o_tile + BWX_TILE_O : C_out;
+        int tile_len = tile_end - o_tile;
+
+        // Cooperative load: w[i_range, o_tile:tile_end, m, n]
+        // thread (ti, tb) loads w[my_i, o_tile + to, m, n] where to = thread's load slot
+        int load_o = ti; // threadIdx.x serves as o-loader
+        if (load_o < tile_len) {
+            int global_o = o_tile + load_o;
+            int w_idx = ((i * C_out + global_o) * M + m) * N + n;
+            wr_smem[ti][load_o] = w_real[w_idx];
+            wi_smem[ti][load_o] = w_imag[w_idx];
+        }
+        __syncthreads();
+
+        // Accumulate over this o-tile
+        for (int to = 0; to < tile_len; ++to) {
+            int global_o = o_tile + to;
+            int go_idx = go_base + global_o * go_stride_o;
+            float gor = grad_out_real[go_idx];
+            float goi = grad_out_imag[go_idx];
+            float wr  = wr_smem[ti][to];
+            float wi_val = wi_smem[ti][to];
+            acc_r += gor * wr + goi * wi_val;
+            acc_i += goi * wr - gor * wi_val;
+        }
+        __syncthreads();
+    }
+
+    int out_idx = ((b * C_in + i) * M + m) * N + n;
+    dx_real[out_idx] = acc_r;
+    dx_imag[out_idx] = acc_i;
+
+    #undef BWX_TILE_I
+    #undef BWX_TILE_B
+    #undef BWX_TILE_O
+}
+
+
+// ============================================================
+// 2D Backward w Tiled — dw[i,o,m,n] = sum_b conj(x[b,i,m,n]) * go[b,o,m,n]
+//
+// Grid:  ceil(C_in*C_out*M*N / TILE_IO)
+// Block: (TILE_IO, 1) = (256, 1)
+//
+// Each thread computes one (i,o,m,n). Threads in a block share (m,n).
+// Tiling over B: load x[b_tile, i_thread, m, n] and go[b_tile, o_thread, m, n]
+// into registers via loop unrolling (no shared memory — B is typically small).
+//
+// For larger B (≥8): cooperative load of x and go into shared memory,
+// then all threads in block reuse the b-tile.
+// ============================================================
+extern "C" __global__ void complex_matmul_2d_backward_w_tiled(
+    float *__restrict__ dw_real,
+    float *__restrict__ dw_imag,
+    const float *__restrict__ x_real,
+    const float *__restrict__ x_imag,
+    const float *__restrict__ grad_out_real,
+    const float *__restrict__ grad_out_imag,
+    const int B,
+    const int C_in,
+    const int C_out,
+    const int M,
+    const int N
+) {
+    #define BWW_TILE_B 8
+
+    __shared__ float xr_smem[BWW_TILE_B];
+    __shared__ float xi_smem[BWW_TILE_B];
+    __shared__ float gor_smem[BWW_TILE_B];
+    __shared__ float goi_smem[BWW_TILE_B];
+
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int total = C_in * C_out * M * N;
+    if (tid >= total) return;
+
+    int n = tid % N;
+    int m = (tid / N) % M;
+    int o = (tid / (N * M)) % C_out;
+    int i = tid / (N * M * C_out);
+
+    float acc_r = 0.0f;
+    float acc_i = 0.0f;
+
+    int x_stride_b  = C_in * M * N;
+    int go_stride_b = C_out * M * N;
+
+    for (int b_tile = 0; b_tile < B; b_tile += BWW_TILE_B) {
+        int tile_end = (b_tile + BWW_TILE_B < B) ? b_tile + BWW_TILE_B : B;
+        int tile_len = tile_end - b_tile;
+
+        // Cooperative load: first tile_len threads load x and go for different b
+        int load_b = threadIdx.x;
+        if (load_b < tile_len) {
+            int global_b = b_tile + load_b;
+            int x_idx  = ((global_b * C_in + i) * M + m) * N + n;
+            int go_idx = ((global_b * C_out + o) * M + m) * N + n;
+            xr_smem[load_b]  = x_real[x_idx];
+            xi_smem[load_b]  = x_imag[x_idx];
+            gor_smem[load_b] = grad_out_real[go_idx];
+            goi_smem[load_b] = grad_out_imag[go_idx];
+        }
+        __syncthreads();
+
+        for (int tb = 0; tb < tile_len; ++tb) {
+            float xr  = xr_smem[tb];
+            float xi_val = xi_smem[tb];
+            float gor = gor_smem[tb];
+            float goi = goi_smem[tb];
+            acc_r += xr * gor + xi_val * goi;
+            acc_i += xr * goi - xi_val * gor;
+        }
+        __syncthreads();
+    }
+
+    dw_real[tid] = acc_r;
+    dw_imag[tid] = acc_i;
+
+    #undef BWW_TILE_B
+}
+
+
+// ============================================================
 // Performance model & occupancy analysis for Biren106M
 // ============================================================
 //
