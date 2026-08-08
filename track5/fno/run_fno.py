@@ -93,6 +93,8 @@ def benchmark_throughput(model, resolution: int, batch: int = 4,
 
     Follows SOL-ExecBench protocol: warmup + median of 3 trials.
     """
+    if isinstance(device, str):
+        device = torch.device(device)
     model.eval()
     model = model.to(device)
     x = torch.randn(batch, 10, resolution, resolution, device=device)
